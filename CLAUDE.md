@@ -221,3 +221,10 @@ enables `calculate_debug_metrics` in verl, surfacing
 `training/rollout_probs_diff_{max,mean,std}` and
 `training/rollout_actor_probs_pearson_corr` — the vLLM-vs-FSDP numerics drift
 that silently corrupts GRPO if it grows too large.
+
+**GPU memory metrics.** `_sample_gpu_memory()` in the reward manager captures
+three process-level values at the start of each `__call__`: `gpu_mem_alloc_gb`,
+`gpu_mem_reserved_gb`, and `gpu_mem_util_frac` (allocated / total). The scalar is
+broadcast to all n batch samples so verl's `np.mean` emits the correct per-step
+value as `critic/rewards/gpu_mem_*`. Zeroed automatically when CUDA is absent
+(macOS dev), so no code path change is needed between dev and cluster.
