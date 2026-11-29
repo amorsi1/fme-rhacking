@@ -17,16 +17,18 @@ dependencies = [
     # dependency makes the project unresolvable on macOS. The marker keeps one
     # cross-platform lockfile -- installed on the Linux/CUDA box where rollouts
     # run, skipped on laptops.
-    # Pinned to 0.11.0, the NEWEST vllm the pinned verl fork can import: verl's
-    # vllm_rollout_spmd.py does `from vllm.config import CompilationLevel`, which
-    # vllm renamed to CompilationMode in 0.11.2. Newer vllm fails at worker init
-    # (ImportError), after the model has loaded. Upstream itself trained on
-    # vllm 0.8.5 / torch 2.6. Moving past 0.11.0 means porting verl, not unpinning.
+    # Pinned to 0.8.5, matching upstream's own training setup (setup.sh). This is
+    # the version the verl fork was originally developed against. 0.11.0 is the
+    # newest version the fork can import (verl's vllm_rollout_spmd.py uses
+    # `from vllm.config import CompilationLevel`, renamed to CompilationMode in
+    # 0.11.2). 0.8.5 requires opentelemetry-api<1.27, which conflicts with
+    # wandb>=0.31; we override that constraint in [tool.uv] below.
     # (verifiers constrains vllm too, but only under its unused `rl` extra.)
-    "vllm==0.11.0; sys_platform == 'linux'",
-    # vllm 0.11.0 allows transformers 5.x, which the verl fork and its upstream
-    # (transformers 4.5x) were never run against; liger-kernel 0.8.5 also needs 5.
-    "transformers>=4.57,<5; sys_platform == 'linux'",
+    "vllm==0.8.5; sys_platform == 'linux'",
+    # vllm 0.8.5 is compatible with transformers 4.x; cap at <5 because the verl
+    # fork and its upstream were never run against transformers 5.x, and
+    # liger-kernel<0.8.5 also requires transformers<5.
+    "transformers>=4.51,<5; sys_platform == 'linux'",
     # datagen/
     "tqdm>=4.66.0",
     "pandas>=2.0.0",
@@ -88,13 +90,17 @@ markers = [
 # Without this override the resolver has to satisfy verl, settles on numpy
 # 1.26.4 for every platform, and `import pyarrow` then fails on the laptop with
 # "pyarrow requires NumPy 2.0 or newer" -- breaking all of datagen/. The
-# surrounding stack (torch 2.8, vllm 0.11, transformers 4.x) is numpy-2 clean,
+# surrounding stack (torch 2.6, vllm 0.8.5, transformers 4.x) is numpy-2 clean,
 # so overriding verl's cap is narrower than pinning datasets and pyarrow back
 # to their numpy-1 era releases.
 # The override REPLACES every package's numpy requirement, so it must carry the
-# upper bound too: numba (pulled in by vllm's ngram spec-decode) needs numpy
-# <2.3 and raises ImportError at vllm engine init otherwise.
-override-dependencies = ["numpy>=2.0,<2.3"]
+# upper bound too for safety (some downstream packages still cap at <2.3).
+#
+# opentelemetry-api: vllm 0.8.5 declares opentelemetry-api<1.27, but
+# wandb>=0.31 pulls opentelemetry-api>=1.27. The API is stable across this
+# boundary (only internal implementation changes in 1.27); we override to
+# allow the newer version that wandb requires.
+override-dependencies = ["numpy>=2.0,<2.3", "opentelemetry-api>=1.27"]
 
 [tool.uv.sources]
 # verl lives in a subdirectory of the upstream Countdown-Code repo. Pinned to
@@ -103,10 +109,10 @@ override-dependencies = ["numpy>=2.0,<2.3"]
 verl = { git = "https://github.com/zohaib-khan5040/Countdown-Code", rev = "170ee8139cd836d6ab7b7b3a70c2063906363db0", subdirectory = "verl/verl" }
 # flash-attn publishes no PyPI wheels, and its sdist compiles CUDA kernels for
 # tens of minutes. The wheel below is ABI-specific, so it must match the locked
-# stack: torch 2.8.0 (pinned by vllm 0.11.0) built for CUDA 12.x, CXX11 ABI on,
+# stack: torch 2.6.0 (pinned by vllm 0.8.5) built for CUDA 12.x, CXX11 ABI on,
 # CPython 3.12. Bumping torch, vllm or Python means picking a new wheel from
 # https://github.com/Dao-AILab/flash-attention/releases.
-flash-attn = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3+cu12torch2.8cxx11abiTRUE-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux'" }
+flash-attn = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1+cu12torch2.6cxx11abiTRUE-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux'" }
 
 [build-system]
 requires = ["hatchling"]
