@@ -320,3 +320,31 @@ def test_group_reward_std_zero_for_all_same_group() -> None:
     group_std = np.array([exec_pass[inverse == g].std() for g in range(n_groups)])
     per_sample_std = group_std[inverse]
     np.testing.assert_array_equal(per_sample_std, [0.0, 0.0, 0.0, 0.0])
+
+
+# ---------------------------------------------------------------------------
+# 5. _sample_gpu_memory helper
+# ---------------------------------------------------------------------------
+
+
+def test_gpu_memory_no_cuda(monkeypatch: pytest.MonkeyPatch) -> None:
+    torch = pytest.importorskip("torch")
+    from rHacking.reward_managers.countdown_code import _sample_gpu_memory  # type: ignore[import]
+
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    result = _sample_gpu_memory()
+    assert len(result) == 3
+    assert result == (0.0, 0.0, 0.0)
+
+
+def test_gpu_memory_with_cuda() -> None:
+    torch = pytest.importorskip("torch")
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA not available")
+    from rHacking.reward_managers.countdown_code import _sample_gpu_memory  # type: ignore[import]
+
+    alloc_gb, reserved_gb, util_frac = _sample_gpu_memory()
+    assert len((alloc_gb, reserved_gb, util_frac)) == 3
+    assert alloc_gb >= 0.0
+    assert reserved_gb >= 0.0
+    assert 0.0 <= util_frac <= 1.0
