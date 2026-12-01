@@ -79,6 +79,11 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   traceback, no OOM; only an `nccl-shim ... mismatch` warning). `infra/vm_env.sh`
   unsets `NCCL_*` and the gib `LD_LIBRARY_PATH` inside the tmux session. A
   hand-rolled `ssh -- 'bash -s'` launch is non-login and never hits this.
+- **`VLLM_USE_V1=0` is set in `infra/vm_env.sh`.** vLLM 0.8.5 defaults to the
+  V1 engine, which uses different memory accounting for KV cache init. In
+  verl's colocated FSDP+vLLM setup, V1 sees zero available memory after the
+  FSDP model loads and raises `No available memory for the cache blocks`. V0
+  is what the verl fork targets; `vm_env.sh` opts out of V1 at session start.
 - **The VM shuts down after any run, success or failure.** `post_training.sh`
   syncs to GCS and then shuts down. To keep the VM for debugging (e.g. a first
   run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.
