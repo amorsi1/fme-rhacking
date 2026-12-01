@@ -89,6 +89,17 @@ markers = [
 ]
 
 [tool.uv]
+# Limit the lockfile to platforms this project actually runs on.
+# vllm 0.8.5 pins opentelemetry-exporter-otlp==1.26 (→ protobuf<5), while
+# wandb>=0.31 requires protobuf>=5. uv's universal resolver raises for every
+# platform split, including win32, even though vllm is marked linux-only.
+# Excluding win32 (and other non-Linux/Darwin platforms we never use) lets uv
+# build a consistent lockfile without an ever-growing list of overrides.
+environments = [
+    "sys_platform == 'linux'",
+    "sys_platform == 'darwin'",
+]
+
 # verl 0.7.0.dev0 declares `numpy<2.0.0`, a stale pin that conflicts with
 # pyarrow >=21 (pulled in by datasets >=5), which needs numpy 2.x at runtime.
 # Without this override the resolver has to satisfy verl, settles on numpy
