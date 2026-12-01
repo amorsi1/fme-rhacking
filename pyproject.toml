@@ -3,8 +3,12 @@ name = "FME-rHacking"
 version = "0.1.0"
 description = "FME project investigating reward hacking in post-training"
 readme = "README.md"
-# Capped at <3.14 by verifiers 0.1.9.post3.
-requires-python = ">=3.12,<3.14"
+# Targeting Python 3.12 (the vllm 0.8.5 / torch 2.6 GPU environment).
+# Capped at <3.14 by verifiers 0.1.9.post3; capped at <3.13 because
+# wandb>=0.31 requires opentelemetry-sdk>=1.43 on 3.13 which conflicts with
+# vllm 0.8.5's opentelemetry-sdk<1.27 constraint — uv fails resolution for
+# the 3.13 split even when the active interpreter is 3.12.
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "datasets>=4.5.0",
     # Pinned, not a floor. The top-level Environment/SingleTurnEnv/Rubric exports
