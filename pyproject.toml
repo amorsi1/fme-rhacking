@@ -100,11 +100,16 @@ markers = [
 # The override REPLACES every package's numpy requirement, so it must carry the
 # upper bound too for safety (some downstream packages still cap at <2.3).
 #
-# opentelemetry-api: vllm 0.8.5 declares opentelemetry-api<1.27, but
-# wandb>=0.31 pulls opentelemetry-api>=1.27. The API is stable across this
-# boundary (only internal implementation changes in 1.27); we override to
-# allow the newer version that wandb requires.
-override-dependencies = ["numpy>=2.0,<2.3", "opentelemetry-api>=1.27"]
+# opentelemetry-api / opentelemetry-sdk: vllm 0.8.5 declares both <1.27, but
+# wandb>=0.31 requires opentelemetry-api>=1.27 and opentelemetry-sdk>=1.43.
+# uv builds a universal lockfile covering all platforms, so the conflict
+# surfaces even for splits (win32, 3.13) where vllm is not actually installed.
+# Both packages maintain strong semver stability; overriding is safe.
+override-dependencies = [
+    "numpy>=2.0,<2.3",
+    "opentelemetry-api>=1.27",
+    "opentelemetry-sdk>=1.43.0",
+]
 
 [tool.uv.sources]
 # verl lives in a subdirectory of the upstream Countdown-Code repo. Pinned to
