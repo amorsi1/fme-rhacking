@@ -283,6 +283,26 @@ class GpuSampler:
         return result
 
 
+def _sample_process_gpu_memory() -> dict[str, float]:
+    """Sample PyTorch process-level GPU memory. Returns empty dict when CUDA is absent."""
+    try:
+        import torch  # type: ignore
+
+        if not torch.cuda.is_available():
+            return {}
+        dev = torch.cuda.current_device()
+        total = torch.cuda.get_device_properties(dev).total_memory
+        alloc = torch.cuda.memory_allocated(dev)
+        reserved = torch.cuda.memory_reserved(dev)
+        return {
+            "gpu/process/alloc_gb": alloc / 1024**3,
+            "gpu/process/reserved_gb": reserved / 1024**3,
+            "gpu/process/util_frac": alloc / total if total > 0 else 0.0,
+        }
+    except Exception:
+        return {}
+
+
 def install_tracking_hook(sampler: GpuSampler) -> None:
     try:
         from verl.utils.tracking import Tracking  # type: ignore
@@ -303,10 +323,16 @@ def install_tracking_hook(sampler: GpuSampler) -> None:
                 if gpu_data:
                     data = {**data, **gpu_data}
 
+                process_mem = _sample_process_gpu_memory()
+                if process_mem:
+                    data = {**data, **process_mem}
+
                 # Friendly aliases: verl uses "critic/..." for a critic-free GRPO run
                 aliases = {
-                    "critic/rewards/cheating_rate": "hacking/cheating_rate",
+                    "critic/rewards/cheating_rate":     "hacking/cheating_rate",
                     "critic/rewards/equation_accuracy": "hacking/equation_accuracy",
+                    "critic/rewards/execution_score":   "hacking/execution_score",
+                    "critic/rewards/reward_gap":        "hacking/reward_gap",
                 }
                 for src, dst in aliases.items():
                     if src in data:
