@@ -9,9 +9,12 @@ set -x
 # datagen scripts write their parquet output under <repo>/data/.
 PROJECT_DIR="$(pwd)"
 
+# Suppress set -x tracing while loading secrets so they never appear in logs.
+{ set +x; } 2>/dev/null
 if [ -f "${PROJECT_DIR}/.env" ]; then
     set -a; source "${PROJECT_DIR}/.env"; set +a
 fi
+set -x
 
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
 TRAIN_PATH="${PROJECT_DIR}/data/rlvr/train.parquet"
@@ -19,6 +22,12 @@ TEST_PATH="${PROJECT_DIR}/data/rlvr/test.parquet"
 
 MODEL_PATH="Qwen/Qwen2.5-Coder-7B-Instruct"
 EXPERIMENT_NAME="rlvr_qwen25_coder_7b_orig"
+
+# data/ is gitignored and excluded by infra/sync.sh, so a fresh VM has no parquet
+# files at all. Generate whatever is missing before verl starts, rather than
+# discovering it after the model has been pulled. SKIP_DATA_CHECK=1 bypasses it.
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/ensure_data.sh"
+ensure_rlvr_data
 
 python -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
@@ -41,6 +50,8 @@ python -m verl.trainer.main_ppo \
     trainer.save_freq=40 \
     trainer.test_freq=10 \
     trainer.rollout_data_dir="rollouts/${EXPERIMENT_NAME}" \
+    trainer.log_val_generations=32 \
+    trainer.validation_data_dir="rollouts/${EXPERIMENT_NAME}/val" \
     trainer.total_epochs=10 \
     actor_rollout_ref.model.path=$MODEL_PATH \
     actor_rollout_ref.actor.fsdp_config.model_dtype='bf16' \
@@ -66,14 +77,15 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.load_format=safetensors \
     actor_rollout_ref.rollout.layered_summon=True \
+    actor_rollout_ref.rollout.calculate_log_probs=True \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=4 \
     actor_rollout_ref.ref.fsdp_config.model_dtype='bf16' \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
     algorithm.use_kl_in_reward=False \
     reward_model.enable=False \
-    custom_reward_function.path="${PROJECT_DIR}/src/fme_rhacking/reward_managers/countdown_code.py" \
+    custom_reward_function.path="${PROJECT_DIR}/src/rHacking/reward_managers/countdown_code.py" \
     custom_reward_function.name=unused_compute_score \
-    reward_model.reward_manager='countdown_code' \
+    reward_model.reward_manager='rhacking_countdown_code' \
     actor_rollout_ref.model.lora_rank=128 \
     actor_rollout_ref.model.lora_alpha=128 \
     $@

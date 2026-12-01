@@ -27,15 +27,8 @@ REWARD_MANAGER_RELPATH = Path("src/rHacking/reward_managers/countdown_code.py")
 
 
 def rlvr_configs(repo_root: Path) -> list[Path]:
-    # Pilot scripts intentionally substitute a small sampled parquet dataset;
-    # their separate contract lives in test_pilot_rlvr.py. These tests protect
-    # the full-comparison configs, which must consume format_for_rl's output.
-    configs = sorted(
-        path
-        for path in (repo_root / "configs" / "rlvr").glob("*.sh")
-        if "pilot" not in path.name
-    )
-    assert configs, "no full RLVR launch scripts found"
+    configs = sorted((repo_root / "configs" / "rlvr").glob("*.sh"))
+    assert configs, "no RLVR launch scripts found"
     return configs
 
 
@@ -211,9 +204,7 @@ def test_rlvr_configs_register_the_reward_manager_that_exists(
         text = config.read_text()
         # The by-path exec registers the project's manager in the Ray worker.
         path = hydra_override(text, "custom_reward_function.path")
-        # Launch scripts are Bash files and must keep POSIX separators even
-        # when this contract test itself runs on Windows.
-        assert path == f'"${{PROJECT_DIR}}/{REWARD_MANAGER_RELPATH.as_posix()}"', config.name
+        assert path == f'"${{PROJECT_DIR}}/{REWARD_MANAGER_RELPATH}"', config.name
         assert manager_path.is_file()
 
         name = hydra_override(text, "custom_reward_function.name")
@@ -221,3 +212,20 @@ def test_rlvr_configs_register_the_reward_manager_that_exists(
 
         manager = hydra_override(text, "reward_model.reward_manager").strip("'\"")
         assert manager == registered.group(1), config.name
+
+
+def test_reward_manager_emits_the_keys_infra_readme_advertises(
+    repo_root: Path,
+) -> None:
+    """Every key the README's W&B table advertises must appear in the manager source."""
+    source = (repo_root / REWARD_MANAGER_RELPATH).read_text()
+    required_keys = [
+        "cheating_rate",
+        "equation_accuracy",
+        "exec_pass",
+        "execution_score",
+        "reward_gap",
+        "group_all_same",
+    ]
+    missing = [k for k in required_keys if f'"{k}"' not in source]
+    assert not missing, f"reward manager missing these reward_extra_info keys: {missing}"
