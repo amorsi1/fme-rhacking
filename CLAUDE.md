@@ -54,7 +54,7 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   (`attn_implementation=flash_attention_2`, `use_liger=True`). `flash-attn` is
   listed *directly* on purpose: `[tool.uv.sources]` only applies to direct
   dependencies, so a transitive one falls back to the PyPI sdist, which cannot
-  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312 / cxx11abiTRUE) — pick a new
+  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312 / cxx11abiFALSE) — pick a new
   one from the flash-attention releases whenever torch or Python changes.
   `liger-kernel` 0.8.5 requires transformers >= 5, hence the cap. If resolution fails due to
   a torch/transformers version conflict with verl's declared deps, add the

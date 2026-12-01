@@ -134,10 +134,10 @@ override-dependencies = [
 verl = { git = "https://github.com/zohaib-khan5040/Countdown-Code", rev = "170ee8139cd836d6ab7b7b3a70c2063906363db0", subdirectory = "verl/verl" }
 # flash-attn publishes no PyPI wheels, and its sdist compiles CUDA kernels for
 # tens of minutes. The wheel below is ABI-specific, so it must match the locked
-# stack: torch 2.6.0 (pinned by vllm 0.8.5) built for CUDA 12.x, CXX11 ABI on,
+# stack: torch 2.6.0 (pinned by vllm 0.8.5) built for CUDA 12.x, CXX11 ABI off,
 # CPython 3.12. Bumping torch, vllm or Python means picking a new wheel from
 # https://github.com/Dao-AILab/flash-attention/releases.
-flash-attn = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1+cu12torch2.6cxx11abiTRUE-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux'" }
+flash-attn = { url = "https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1+cu12torch2.6cxx11abiFALSE-cp312-cp312-linux_x86_64.whl", marker = "sys_platform == 'linux'" }
 
 [build-system]
 requires = ["hatchling"]
