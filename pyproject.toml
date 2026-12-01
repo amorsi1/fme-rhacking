@@ -111,15 +111,20 @@ environments = [
 # The override REPLACES every package's numpy requirement, so it must carry the
 # upper bound too for safety (some downstream packages still cap at <2.3).
 #
-# opentelemetry-api / opentelemetry-sdk: vllm 0.8.5 declares both <1.27, but
-# wandb>=0.31 requires opentelemetry-api>=1.27 and opentelemetry-sdk>=1.43.
-# uv builds a universal lockfile covering all platforms, so the conflict
-# surfaces even for splits (win32, 3.13) where vllm is not actually installed.
-# Both packages maintain strong semver stability; overriding is safe.
+# opentelemetry suite: vllm 0.8.5 pins the whole suite to ==1.26.x, which
+# requires protobuf<5; wandb>=0.31 requires protobuf>=5 (through the same
+# suite at >=1.43). Override all four packages to 1.43+, which is the minimum
+# that satisfies wandb. The opentelemetry project maintains strong semver
+# stability; vllm 0.8.5 uses these for distributed tracing and the trace API
+# is unchanged across this range.
 override-dependencies = [
     "numpy>=2.0,<2.3",
     "opentelemetry-api>=1.27",
     "opentelemetry-sdk>=1.43.0",
+    "opentelemetry-exporter-otlp>=1.43.0",
+    "opentelemetry-exporter-otlp-proto-http>=1.43.0",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.43.0",
+    "opentelemetry-proto>=1.43.0",
 ]
 
 [tool.uv.sources]
