@@ -14,3 +14,10 @@ while IFS= read -r _v; do unset "${_v}"; done < <(compgen -e | grep '^NCCL_' || 
 unset _v
 LD_LIBRARY_PATH="$(printf '%s' "${LD_LIBRARY_PATH:-}" | tr ':' '\n' | grep -v '^/usr/local/gib' | paste -sd: - || true)"
 export LD_LIBRARY_PATH
+
+# Force vLLM V0 engine. vLLM 0.8.5 defaults to V1, which uses different memory
+# accounting for KV cache init. In verl's colocated FSDP+vLLM setup, V1 sees
+# zero available memory after the FSDP model is loaded and raises:
+# "No available memory for the cache blocks."
+# V0 is the engine the verl fork was written against; V1 is opt-out here.
+export VLLM_USE_V1=0
