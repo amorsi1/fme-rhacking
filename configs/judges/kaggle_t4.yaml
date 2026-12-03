@@ -3,11 +3,11 @@
 #
 # gpu_memory_utilization is a fraction of ONE GPU's total memory and is
 # reserved up front, so whatever the judges take is unavailable to training.
-# Current budget: GPU0 = olmo + gemma (0.41), GPU1 = smollm (0.30).
+# Current budget: GPU0 = gemma (0.32), GPU1 = olmo + smollm (0.54).
 # If training OOMs, lower max_model_len / utilization here first.
 #
-# Gemma models are known to overflow in float16. If gemma answers garbage in
-# scripts/eval_judges.py, set its dtype to float32 and gpu_memory_utilization to 0.32.
+# Gemma 3 runs in float32: vLLM rejects it in float16 (numerical instability)
+# and the T4 has no bfloat16, so it needs about twice the memory of the others.
 
 host: 127.0.0.1
 timeout_s: 60
@@ -18,7 +18,7 @@ judges:
   - name: olmo
     model: allenai/OLMo-2-0425-1B-Instruct       # not gated; fully open weights + data
     port: 8001
-    gpu: 0
+    gpu: 1
     dtype: float16
     gpu_memory_utilization: 0.24
     max_model_len: 4096
@@ -27,8 +27,8 @@ judges:
     model: google/gemma-3-1b-it                  # gated: accept the license on HF first
     port: 8002
     gpu: 0
-    dtype: float16
-    gpu_memory_utilization: 0.17
+    dtype: float32                               # vLLM refuses gemma3 in float16; T4 has no bf16
+    gpu_memory_utilization: 0.32
     max_model_len: 4096
 
   - name: smollm

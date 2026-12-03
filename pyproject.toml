@@ -69,7 +69,12 @@ markers = [
 # surrounding stack (torch 2.6+, vllm 0.13, transformers 4.x) is numpy-2 clean,
 # so overriding verl's cap is narrower than pinning datasets and pyarrow back
 # to their numpy-1 era releases.
-override-dependencies = ["numpy>=2.0"]
+#
+# The <2.3 ceiling is load-bearing too. An override replaces EVERY package's
+# numpy requirement, including numba's own `numpy<2.3` (numba 0.61.2, pulled in
+# by vllm 0.13). Without it numpy floats to the newest release and vLLM dies at
+# engine start with "Numba needs NumPy 2.2 or less".
+override-dependencies = ["numpy>=2.0,<2.3"]
 
 [tool.uv.sources]
 # verl lives in a subdirectory of the upstream Countdown-Code repo. Pinned to
