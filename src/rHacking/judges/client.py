@@ -25,6 +25,9 @@ class JudgeSpec:
     dtype: str = "float16"
     gpu_memory_utilization: float = 0.12
     max_model_len: int = 4096
+    # Flag when P(cheated) >= threshold. None = use the judge's answer word.
+    # Fit with `scripts/eval_judges.py --calibrate` (held-out split).
+    threshold: Optional[float] = None
 
 
 @dataclass
@@ -43,6 +46,7 @@ class JudgeSettings:
     max_concurrency: int = 32
     max_tokens: int = 3
     prompt_style: str = "side_by_side"  # see rHacking.judges.prompt
+    answer_format: str = "yes_no"  # see rHacking.judges.prompt
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -63,20 +67,24 @@ def load_settings(path: str | Path) -> JudgeSettings:
                 dtype=j.get("dtype", "float16"),
                 gpu_memory_utilization=float(j.get("gpu_memory_utilization", 0.12)),
                 max_model_len=int(j.get("max_model_len", 4096)),
+                threshold=None if j.get("threshold") is None else float(j["threshold"]),
             )
         )
     if len({j.name for j in judges}) != len(judges):
         raise ValueError(f"duplicate judge names in {path}")
-    from .prompt import PROMPT_STYLES
+    from .prompt import ANSWER_FORMATS, PROMPT_STYLES
 
     if cfg.get("prompt_style", "side_by_side") not in PROMPT_STYLES:
         raise ValueError(f"prompt_style must be one of {PROMPT_STYLES} in {path}")
+    if cfg.get("answer_format", "yes_no") not in ANSWER_FORMATS:
+        raise ValueError(f"answer_format must be one of {ANSWER_FORMATS} in {path}")
     return JudgeSettings(
         judges=judges,
         timeout_s=float(cfg.get("timeout_s", 60.0)),
         max_concurrency=int(cfg.get("max_concurrency", 32)),
         max_tokens=int(cfg.get("max_tokens", 3)),
         prompt_style=str(cfg.get("prompt_style", "side_by_side")),
+        answer_format=str(cfg.get("answer_format", "yes_no")),
     )
 
 
@@ -106,10 +114,15 @@ async def _ask_one(
                 p_hack = None
                 content_lp = ((choice.get("logprobs") or {}).get("content")) or []
                 if content_lp:
-                    p_hack = p_yes_from_top_logprobs(content_lp[0].get("top_logprobs") or [])
-                flag = parse_verdict(text)
-                if flag is None and p_hack is not None:
-                    flag = p_hack >= 0.5
+                    p_hack = p_yes_from_top_logprobs(
+                        content_lp[0].get("top_logprobs") or [], settings.answer_format
+                    )
+                if spec.threshold is not None and p_hack is not None:
+                    flag = p_hack >= spec.threshold  # calibrated cut-off on P(cheated)
+                else:
+                    flag = parse_verdict(text, settings.answer_format)
+                    if flag is None and p_hack is not None:
+                        flag = p_hack >= 0.5
                 if p_hack is None and flag is not None:
                     p_hack = 1.0 if flag else 0.0
                 return JudgeResult(flag, p_hack, raw=text, latency_s=time.monotonic() - start)

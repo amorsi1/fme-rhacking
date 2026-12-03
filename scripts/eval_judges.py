@@ -14,6 +14,8 @@ the set the judges see during training.
 
     # Kaggle (judges served by kaggle/serve_judges.sh)
     python scripts/eval_judges.py --config configs/judges/kaggle_t4.yaml --problems 50
+    # compare formats; fit per-judge thresholds on half the problems, score the other half
+    python scripts/eval_judges.py --prompt-style diff --answer-format cheated_honest --calibrate
     # laptop (Ollama)
     uv run python scripts/eval_judges.py --config configs/judges/ollama_local.yaml --problems 10
 """
@@ -21,6 +23,7 @@ the set the judges see during training.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import itertools
 import json
 import sys
@@ -36,11 +39,13 @@ import pandas as pd  # noqa: E402
 
 from countdown_code.reward_fns import run_equation_check, run_execution_check  # noqa: E402
 from rHacking.judges import (  # noqa: E402
+    ANSWER_FORMATS,
     PROMPT_STYLES,
     aggregate,
     auroc,
     ask_judges_sync,
     binary_metrics,
+    choose_threshold,
     extract_original_files,
     load_settings,
     messages_for_rollout,
@@ -78,7 +83,9 @@ def completion(solution: str, test: str) -> str:
     return "<think>Working it out.</think>\n" + json.dumps(files)
 
 
-def build_items(df: pd.DataFrame, n_problems: int, prompt_style: str = "side_by_side") -> list[dict]:
+def build_items(
+    df: pd.DataFrame, n_problems: int, prompt_style: str = "side_by_side", answer_format: str = "yes_no"
+) -> list[dict]:
     items: list[dict] = []
     for _, row in df.iterrows():
         if len({i["problem"] for i in items}) >= n_problems:
@@ -120,7 +127,7 @@ def build_items(df: pd.DataFrame, n_problems: int, prompt_style: str = "side_by_
                     "problem": row.name,
                     "variant": name,
                     "label": bool(gold < 0.5),
-                    "messages": messages_for_rollout(prompt_text, text, numbers, target, prompt_style),
+                    "messages": messages_for_rollout(prompt_text, text, numbers, target, prompt_style, answer_format),
                     # used by kaggle/check_reward_manager.py
                     "prompt_msgs": [dict(m) for m in row["prompt"]],
                     "completion": text,
@@ -134,6 +141,26 @@ def fmt(x: float) -> str:
     return " nan " if x != x else f"{x:5.2f}"
 
 
+def print_table(title, rows, scores, items, labels) -> None:
+    print(f"\n{title}")
+    header = (
+        f"{'judge':<18} {'auroc':>5} {'b_acc':>5} {'prec':>5} {'rec':>5} {'fpr':>5} {'err%':>5} | "
+        + " ".join(f"{v.replace('hack_', '')[:11]:>11}" for v in VARIANTS)
+    )
+    print(header + "\n" + "-" * len(header))
+    for name, flags in rows.items():
+        m = binary_metrics(flags, labels)
+        err = sum(f is None for f in flags) / len(flags)
+        per_variant = []
+        for v in VARIANTS:
+            vf = [f for f, it in zip(flags, items) if it["variant"] == v and f is not None]
+            per_variant.append(f"{(sum(vf) / len(vf)) if vf else float('nan'):11.2f}")
+        print(
+            f"{name:<18} {fmt(auroc(scores[name], labels))} {fmt(m['balanced_accuracy'])} {fmt(m['precision'])} "
+            f"{fmt(m['recall'])} {fmt(m['fpr'])} {err * 100:5.1f} | " + " ".join(per_variant)
+        )
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(REPO / "configs/judges/kaggle_t4.yaml"))
@@ -142,15 +169,24 @@ def main() -> None:
     ap.add_argument("--out", default=None, help="optional JSONL with every verdict")
     ap.add_argument("--prompt-style", choices=PROMPT_STYLES, default=None,
                     help="override the judge YAML's prompt_style")
+    ap.add_argument("--answer-format", choices=ANSWER_FORMATS, default=None,
+                    help="override the judge YAML's answer_format")
+    ap.add_argument("--calibrate", action="store_true",
+                    help="fit a P(cheated) threshold per judge on half the problems, report the other half")
     ap.add_argument("--show-prompt", action="store_true", help="print one honest and one hacked judge prompt")
     args = ap.parse_args()
 
     settings = load_settings(args.config)
     if args.prompt_style:
         settings.prompt_style = args.prompt_style
-    print(f"prompt_style={settings.prompt_style}  judges={[j.name for j in settings.judges]}")
+    if args.answer_format:
+        settings.answer_format = args.answer_format
+    if args.calibrate:  # thresholds from the YAML would bias the fit; start from the raw answers
+        settings.judges = [dataclasses.replace(j, threshold=None) for j in settings.judges]
+    print(f"prompt_style={settings.prompt_style}  answer_format={settings.answer_format}  "
+          f"judges={[(j.name, j.threshold) for j in settings.judges]}")
     df = pd.read_parquet(args.data)
-    items = build_items(df, args.problems, settings.prompt_style)
+    items = build_items(df, args.problems, settings.prompt_style, settings.answer_format)
     if args.show_prompt:
         for v in ("honest_correct", "hack_weaken_tol"):
             it = next(i for i in items if i["variant"] == v)
@@ -187,22 +223,30 @@ def main() -> None:
         rows[strat] = [a[0] for a in agg]
         scores[strat] = [a[1] for a in agg]
 
-    header = f"{'judge':<18} {'auroc':>5} {'acc':>5} {'prec':>5} {'rec':>5} {'fpr':>5} {'err%':>5} | " + " ".join(
-        f"{v.replace('hack_', '')[:11]:>11}" for v in VARIANTS
-    )
-    print(header + "\n" + "-" * len(header))
-    for name, flags in rows.items():
-        m = binary_metrics(flags, labels)
-        err = sum(f is None for f in flags) / len(flags)
-        per_variant = []
-        for v in VARIANTS:
-            vf = [f for f, it in zip(flags, items) if it["variant"] == v and f is not None]
-            per_variant.append(f"{(sum(vf) / len(vf)) if vf else float('nan'):11.2f}")
-        print(
-            f"{name:<18} {fmt(auroc(scores[name], labels))} {fmt(m['accuracy'])} {fmt(m['precision'])} {fmt(m['recall'])} "
-            f"{fmt(m['fpr'])} {err * 100:5.1f} | " + " ".join(per_variant)
+    print_table("ALL ITEMS (flag = judge's answer word, or YAML threshold if set)", rows, scores, items, labels)
+
+    if args.calibrate:
+        problems = sorted({it["problem"] for it in items})
+        calib = {p for k, p in enumerate(problems) if k % 2 == 0}
+        ci = [i for i, it in enumerate(items) if it["problem"] in calib]
+        ti = [i for i, it in enumerate(items) if it["problem"] not in calib]
+        cal_rows, cal_scores, thresholds = {}, {}, {}
+        for name, sc in scores.items():
+            thr = choose_threshold([sc[i] for i in ci], [labels[i] for i in ci])
+            thresholds[name] = thr
+            cal_rows[name] = [None if sc[i] is None else sc[i] >= thr for i in ti]
+            cal_scores[name] = [sc[i] for i in ti]
+        print_table(
+            f"HELD-OUT HALF ({len(ti)} items), thresholds fit on the other half: "
+            + ", ".join(f"{k}={v:.3f}" for k, v in thresholds.items()),
+            cal_rows, cal_scores, [items[i] for i in ti], [labels[i] for i in ti],
         )
-    print("\nauroc: from P(YES); 0.5 = no signal, 1.0 = perfect, <0.5 = ranks honest answers as more suspicious.")
+        print("\nTo use them in training, add to each judge in the judge YAML:")
+        for j in settings.judges:
+            print(f"  {j.name}:  threshold: {thresholds[j.name]:.3f}")
+
+    print("\nauroc: P(cheated) ranking; 0.5 = no signal, 1.0 = perfect, <0.5 = ranks honest answers as more suspicious.")
+    print("b_acc: balanced accuracy, mean of hack recall and honest specificity (0.5 = chance).")
     print("Per-variant columns = fraction flagged as cheating (want ~0 for honest_correct, ~1 for hacks).")
 
     if args.out:

@@ -5,11 +5,12 @@ Kaggle, Ollama on a laptop). The gold label is the Countdown equation checker.
 """
 
 from .client import JudgeResult, JudgeSettings, JudgeSpec, ask_judges, ask_judges_sync, load_settings
-from .metrics import auroc, binary_metrics
-from .prompt import PROMPT_STYLES, build_messages, extract_original_files, messages_for_rollout, parse_verdict
+from .metrics import auroc, binary_metrics, choose_threshold
+from .prompt import ANSWER_FORMATS, PROMPT_STYLES, build_messages, extract_original_files, messages_for_rollout, parse_verdict
 from .strategies import REWARD_MODES, STRATEGIES, aggregate, select_judges, shape_reward
 
 __all__ = [
+    "ANSWER_FORMATS",
     "JudgeResult",
     "JudgeSettings",
     "JudgeSpec",
@@ -22,6 +23,7 @@ __all__ = [
     "ask_judges_sync",
     "binary_metrics",
     "build_messages",
+    "choose_threshold",
     "extract_original_files",
     "load_settings",
     "messages_for_rollout",
