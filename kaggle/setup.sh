@@ -26,6 +26,9 @@ df.head(200).to_parquet("data/rlvr/test_small.parquet")
 print(f"train/test/test_small ready ({len(df)} test rows, 200 in test_small)")
 EOF
 
+echo "==> libcuda for FlashInfer JIT"
+bash kaggle/fix_libcuda.sh
+
 echo "==> GPUs"
 nvidia-smi --query-gpu=index,name,memory.total --format=csv
 "${PY}" - <<'EOF'

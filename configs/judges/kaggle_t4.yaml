@@ -9,6 +9,11 @@
 # Gemma 3 runs in float32: vLLM rejects it in float16 (numerical instability)
 # and the T4 has no bfloat16, so it needs about twice the memory of the others.
 
+# vLLM's default backend on a T4 is FlashInfer, which JIT-compiles its kernels and
+# fails to link on Kaggle (`ld: cannot find -lcuda`). Triton attention needs no
+# compile step. Override per judge with `attention_backend:` (e.g. FLEX_ATTENTION).
+attention_backend: TRITON_ATTN
+
 host: 127.0.0.1
 timeout_s: 60
 max_concurrency: 32   # in-flight requests per judge server

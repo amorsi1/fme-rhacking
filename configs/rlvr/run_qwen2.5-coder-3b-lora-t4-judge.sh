@@ -77,6 +77,9 @@ fi
 # Fewer, larger chunks keep the 4-CPU Kaggle box from thrashing on subprocesses.
 export RAY_DEDUP_LOGS=0
 export TOKENIZERS_PARALLELISM=false
+# The rollout vLLM would otherwise pick FlashInfer on a T4, whose JIT kernel
+# build fails to link on Kaggle. Same backend as the judges (configs/judges/kaggle_t4.yaml).
+export VLLM_ATTENTION_BACKEND="${VLLM_ATTENTION_BACKEND:-TRITON_ATTN}"
 
 python -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
