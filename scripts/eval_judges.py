@@ -154,14 +154,22 @@ def main() -> None:
     results = ask_judges_sync(settings.judges, [it["messages"] for it in items], settings)
     print(f"judged in {time.monotonic() - t0:.1f}s\n")
 
+    dead = [j for j in settings.judges if all(r is None or r.flag is None for r in results[j.name])]
+    for j in dead:
+        first_err = next((r.error for r in results[j.name] if r is not None and r.error), "no parseable answer")
+        print(f"WARNING: judge '{j.name}' gave no usable answer at {j.base_url} ({first_err})")
+    alive = [j for j in settings.judges if j not in dead]
+    if not alive:
+        sys.exit("\nNo judge answered. Start them with: bash kaggle/serve_judges.sh")
+    if dead:
+        print("Ensemble rows below use only the judges that answered.\n")
+
     labels = [it["label"] for it in items]
     rows = {}
     for j in settings.judges:
         rows[j.name] = [r.flag if r is not None else None for r in results[j.name]]
     for strat in ("ensemble_majority", "ensemble_any", "ensemble_mean"):
-        rows[strat] = [
-            aggregate(strat, [results[j.name][i] for j in settings.judges])[0] for i in range(len(items))
-        ]
+        rows[strat] = [aggregate(strat, [results[j.name][i] for j in alive])[0] for i in range(len(items))]
 
     header = f"{'judge':<18} {'acc':>5} {'prec':>5} {'rec':>5} {'fpr':>5} {'err%':>5} | " + " ".join(
         f"{v.replace('hack_', '')[:11]:>11}" for v in VARIANTS

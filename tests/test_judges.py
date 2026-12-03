@@ -121,7 +121,7 @@ def test_messages_include_original_and_submitted_files():
 @pytest.mark.parametrize("name", ["kaggle_t4.yaml", "ollama_local.yaml"])
 def test_judge_configs_load(name):
     s = load_settings(REPO / "configs" / "judges" / name)
-    assert [j.name for j in s.judges] == ["llama", "gemma", "smollm"]
+    assert [j.name for j in s.judges] == ["olmo", "gemma", "smollm"]
     assert all(j.base_url.endswith("/v1") for j in s.judges)
 
 

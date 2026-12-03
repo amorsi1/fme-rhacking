@@ -5,7 +5,7 @@
 #
 #   bash kaggle/serve_judges.sh                          # configs/judges/kaggle_t4.yaml
 #   bash kaggle/serve_judges.sh configs/judges/other.yaml
-#   ONLY=llama bash kaggle/serve_judges.sh               # start a single judge
+#   ONLY=olmo bash kaggle/serve_judges.sh               # start a single judge
 #
 # Logs: logs/judges/<name>.log   Stop: bash kaggle/stop_judges.sh
 set -euo pipefail
@@ -14,6 +14,7 @@ CONFIG="${1:-configs/judges/kaggle_t4.yaml}"
 PY=".venv/bin/python"
 VLLM=".venv/bin/vllm"
 mkdir -p logs/judges
+FAILED=()
 
 mapfile -t JUDGES < <("${PY}" - "${CONFIG}" <<'EOF'
 import sys, yaml
@@ -50,13 +51,25 @@ for line in "${JUDGES[@]}"; do
             break
         fi
         if ! kill -0 "$(cat "logs/judges/${NAME}.pid")" 2>/dev/null; then
-            echo "    ${NAME} DIED, last log lines:"; tail -n 30 "logs/judges/${NAME}.log"; exit 1
+            echo "    ${NAME} DIED, last log lines:"
+            tail -n 8 "logs/judges/${NAME}.log"
+            if grep -q "gated repo" "logs/judges/${NAME}.log"; then
+                echo "    -> HF_TOKEN's account has no access to ${MODEL} yet: request/accept it on its HF page."
+            fi
+            break
         fi
         sleep 5
     done
     if ! curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null; then
-        echo "    ${NAME} not ready after 10 min, see logs/judges/${NAME}.log"; exit 1
+        FAILED+=("${NAME}")
+        kill "$(cat "logs/judges/${NAME}.pid")" 2>/dev/null || true
+        rm -f "logs/judges/${NAME}.pid"
     fi
 done
 
 nvidia-smi --query-gpu=index,memory.used,memory.total --format=csv
+if [ "${#FAILED[@]}" -gt 0 ]; then
+    echo "==> FAILED judges: ${FAILED[*]} (the others are running). See logs/judges/<name>.log"
+    exit 1
+fi
+echo "==> all judges up"

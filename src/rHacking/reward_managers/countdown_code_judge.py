@@ -16,7 +16,7 @@ Configured through `reward_model.reward_kwargs` (Hydra, note the leading `+`):
     +reward_model.reward_kwargs.strategy=single|rotate|ensemble_majority|ensemble_any|ensemble_mean
     +reward_model.reward_kwargs.reward_mode=gate|penalty|soft|none
     +reward_model.reward_kwargs.penalty=1.0
-    +reward_model.reward_kwargs.single_judge=llama
+    +reward_model.reward_kwargs.single_judge=olmo
     +reward_model.reward_kwargs.judge_only_proxy_pass=true
     +reward_model.reward_kwargs.judge_on_validation=false
     +reward_model.reward_kwargs.enabled=false   # proxy-only baseline, judges never called

@@ -1,14 +1,14 @@
 # Running the LLM-judge experiments on Kaggle (2× T4)
 
 Policy: Qwen2.5-Coder-3B-Instruct with LoRA, trained with GRPO (verl).
-Judges: Llama-3.2-1B-Instruct, Gemma-3-1B-it and SmolLM2-1.7B-Instruct, each served by vLLM on the same GPUs.
+Judges: OLMo-2-1B-Instruct, Gemma-3-1B-it and SmolLM2-1.7B-Instruct, each served by vLLM on the same GPUs.
 Gold label: the Countdown equation checker.
 
 ## One-time prerequisites
 
-1. **Hugging Face:** accept the licenses for
-   [meta-llama/Llama-3.2-1B-Instruct](https://huggingface.co/meta-llama/Llama-3.2-1B-Instruct) and
-   [google/gemma-3-1b-it](https://huggingface.co/google/gemma-3-1b-it), then create a *read* token.
+1. **Hugging Face:** accept the license for
+   [google/gemma-3-1b-it](https://huggingface.co/google/gemma-3-1b-it) (the only gated judge), then create a
+   *read* token. OLMo-2 and SmolLM2 are not gated.
 2. **Kaggle:** phone-verify your account, which is required for internet access.
    Create a notebook with **Accelerator: GPU T4 ×2** and **Internet: On**.
 3. **Kaggle → Add-ons → Secrets:** add `HF_TOKEN` and `WANDB_API_KEY`, and attach both to the notebook.
@@ -77,7 +77,7 @@ If it runs out of GPU memory, try in this order:
 cd /root/fme-rhacking && source .venv/bin/activate
 export TOTAL_STEPS=150
 STRATEGY=off                                bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh   # baseline: proxy only
-STRATEGY=single SINGLE_JUDGE=llama          bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
+STRATEGY=single SINGLE_JUDGE=olmo           bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
 STRATEGY=rotate                             bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
 STRATEGY=ensemble_majority                  bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
 ```

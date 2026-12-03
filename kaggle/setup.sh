@@ -37,7 +37,7 @@ for i in range(torch.cuda.device_count()):
 EOF
 
 if [ -z "${HF_TOKEN:-}" ]; then
-    echo "WARNING: HF_TOKEN is not set; Llama-3.2 and Gemma-3 are gated and will fail to download."
+    echo "WARNING: HF_TOKEN is not set; Gemma-3 is gated and will fail to download."
 fi
 if [ -z "${WANDB_API_KEY:-}" ]; then
     echo "WARNING: WANDB_API_KEY is not set; training will fail at wandb.init."

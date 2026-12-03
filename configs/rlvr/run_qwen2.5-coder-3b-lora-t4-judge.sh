@@ -49,8 +49,14 @@ CKPT_DIR="${CKPT_DIR:-${PROJECT_DIR}/checkpoints/${EXPERIMENT_NAME}}"
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
 
 TRAIN_PATH="${PROJECT_DIR}/data/rlvr/train.parquet"
+TEST_PATH="${PROJECT_DIR}/data/rlvr/test.parquet"
+# kaggle/setup.sh writes a 200-prompt slice of the test set; fall back to the full set.
 VAL_PATH="${PROJECT_DIR}/data/rlvr/test_small.parquet"
-[ -f "${VAL_PATH}" ] || VAL_PATH="${PROJECT_DIR}/data/rlvr/test.parquet"
+
+# Generate data/rlvr/*.parquet if missing (same guard as the other launch scripts).
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/ensure_data.sh"
+ensure_rlvr_data
+[ -f "${VAL_PATH}" ] || VAL_PATH="${TEST_PATH}"
 
 if [ "${STRATEGY}" = "off" ]; then
     JUDGE_ARGS=(

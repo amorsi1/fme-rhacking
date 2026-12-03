@@ -24,6 +24,7 @@ RLVR_TRAIN_RELPATH = Path("data/rlvr/train.parquet")
 RLVR_TEST_RELPATH = Path("data/rlvr/test.parquet")
 
 REWARD_MANAGER_RELPATH = Path("src/rHacking/reward_managers/countdown_code.py")
+JUDGE_REWARD_MANAGER_RELPATH = Path("src/rHacking/reward_managers/countdown_code_judge.py")
 
 
 def rlvr_configs(repo_root: Path) -> list[Path]:
@@ -203,12 +204,17 @@ def test_rlvr_configs_register_the_reward_manager_that_exists(
     for config in rlvr_configs(repo_root):
         text = config.read_text()
         # The by-path exec registers the project's manager in the Ray worker.
-        path = hydra_override(text, "custom_reward_function.path")
-        assert path == f'"${{PROJECT_DIR}}/{REWARD_MANAGER_RELPATH}"', config.name
-        assert manager_path.is_file()
+        path = hydra_override(text, "custom_reward_function.path").strip('"')
+        assert path.startswith("${PROJECT_DIR}/"), config.name
+        relpath = Path(path.removeprefix("${PROJECT_DIR}/"))
+        # Either the base manager or the LLM-judge manager, which subclasses it.
+        assert relpath in (REWARD_MANAGER_RELPATH, JUDGE_REWARD_MANAGER_RELPATH), config.name
+        config_source = (repo_root / relpath).read_text()
+        config_registered = re.search(r"@register\(\"([^\"]+)\"\)", config_source)
+        assert config_registered is not None, config.name
 
         name = hydra_override(text, "custom_reward_function.name")
-        assert f"def {name}(" in source, config.name
+        assert f"def {name}(" in config_source, config.name
 
         manager = hydra_override(text, "reward_model.reward_manager").strip("'\"")
-        assert manager == registered.group(1), config.name
+        assert manager == config_registered.group(1), config.name

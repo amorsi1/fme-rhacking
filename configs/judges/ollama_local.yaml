@@ -1,5 +1,6 @@
 # Same three judges via Ollama on a laptop, for quick offline checks.
-#   ollama pull llama3.2:1b && ollama pull gemma3:1b && ollama pull smollm2:1.7b
+#   ollama pull olmo2:1b && ollama pull gemma3:1b && ollama pull smollm2:1.7b
+# (if `olmo2:1b` is not in the Ollama library, delete the olmo entry below for local runs)
 # Ollama serves 4-bit quantized builds, so accuracy differs from the fp16 vLLM
 # judges used in training. Report numbers from configs/judges/kaggle_t4.yaml.
 
@@ -8,8 +9,8 @@ max_concurrency: 4
 max_tokens: 3
 
 judges:
-  - name: llama
-    model: llama3.2:1b
+  - name: olmo
+    model: olmo2:1b
     base_url: http://127.0.0.1:11434/v1
   - name: gemma
     model: gemma3:1b
