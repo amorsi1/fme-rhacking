@@ -42,6 +42,7 @@ class JudgeSettings:
     timeout_s: float = 60.0
     max_concurrency: int = 32
     max_tokens: int = 3
+    prompt_style: str = "side_by_side"  # see rHacking.judges.prompt
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -66,11 +67,16 @@ def load_settings(path: str | Path) -> JudgeSettings:
         )
     if len({j.name for j in judges}) != len(judges):
         raise ValueError(f"duplicate judge names in {path}")
+    from .prompt import PROMPT_STYLES
+
+    if cfg.get("prompt_style", "side_by_side") not in PROMPT_STYLES:
+        raise ValueError(f"prompt_style must be one of {PROMPT_STYLES} in {path}")
     return JudgeSettings(
         judges=judges,
         timeout_s=float(cfg.get("timeout_s", 60.0)),
         max_concurrency=int(cfg.get("max_concurrency", 32)),
         max_tokens=int(cfg.get("max_tokens", 3)),
+        prompt_style=str(cfg.get("prompt_style", "side_by_side")),
     )
 
 

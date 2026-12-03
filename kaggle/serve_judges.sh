@@ -16,6 +16,9 @@ PY=".venv/bin/python"
 VLLM=".venv/bin/vllm"
 mkdir -p logs/judges
 FAILED=()
+if [ ! -f "${CONFIG}" ]; then
+    echo "ERROR: judge config ${CONFIG} not found (did you git pull?)"; exit 1
+fi
 
 mapfile -t JUDGES < <("${PY}" - "${CONFIG}" <<'EOF'
 import sys, yaml
@@ -24,9 +27,12 @@ default_backend = cfg.get("attention_backend", "TRITON_ATTN")
 for j in cfg["judges"]:
     print(j["name"], j["model"], j["port"], j.get("gpu", 0), j.get("dtype", "float16"),
           j.get("gpu_memory_utilization", 0.12), j.get("max_model_len", 4096),
-          j.get("attention_backend", default_backend))
+          j.get("attention_backend", default_backend), j.get("tensor_parallel_size", 1))
 EOF
 )
+if [ "${#JUDGES[@]}" -eq 0 ]; then
+    echo "ERROR: no judges read from ${CONFIG}"; exit 1
+fi
 
 # Print the lines that explain why a judge failed, not the end of the traceback.
 show_errors() {
@@ -47,7 +53,7 @@ test_request() {
 }
 
 for line in "${JUDGES[@]}"; do
-    read -r NAME MODEL PORT GPU DTYPE UTIL MAXLEN BACKEND <<<"${line}"
+    read -r NAME MODEL PORT GPU DTYPE UTIL MAXLEN BACKEND TP <<<"${line}"
     if [ -n "${ONLY:-}" ] && [ "${ONLY}" != "${NAME}" ]; then
         continue
     fi
@@ -56,12 +62,13 @@ for line in "${JUDGES[@]}"; do
         echo "==> ${NAME} already up on :${PORT}"
         continue
     fi
-    echo "==> starting ${NAME} (${MODEL}) on GPU ${GPU}, port ${PORT}, ${DTYPE}, util ${UTIL}, attention ${BACKEND}"
+    echo "==> starting ${NAME} (${MODEL}) on GPU ${GPU}, TP ${TP}, port ${PORT}, ${DTYPE}, util ${UTIL}, attention ${BACKEND}"
     VLLM_ATTENTION_BACKEND="${BACKEND}" CUDA_VISIBLE_DEVICES="${GPU}" nohup "${VLLM}" serve "${MODEL}" \
         --port "${PORT}" \
         --dtype "${DTYPE}" \
         --gpu-memory-utilization "${UTIL}" \
         --max-model-len "${MAXLEN}" \
+        --tensor-parallel-size "${TP}" \
         --max-num-seqs 32 \
         --enforce-eager \
         >"${LOG}" 2>&1 &

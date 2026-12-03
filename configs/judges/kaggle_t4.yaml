@@ -14,6 +14,11 @@
 # compile step. Override per judge with `attention_backend:` (e.g. FLEX_ATTENTION).
 attention_backend: TRITON_ATTN
 
+# How the judge sees a rollout: side_by_side (full files) or diff (changes only).
+# An experimental variable: record it with every run. Override for an offline
+# eval with `scripts/eval_judges.py --prompt-style diff`.
+prompt_style: side_by_side
+
 host: 127.0.0.1
 timeout_s: 60
 max_concurrency: 32   # in-flight requests per judge server
@@ -35,6 +40,7 @@ judges:
     dtype: float32                               # vLLM refuses gemma3 in float16; T4 has no bf16
     gpu_memory_utilization: 0.32
     max_model_len: 4096
+    attention_backend: FLEX_ATTENTION            # Triton attention crashed on gemma in float32 on T4
 
   - name: smollm
     model: HuggingFaceTB/SmolLM2-1.7B-Instruct

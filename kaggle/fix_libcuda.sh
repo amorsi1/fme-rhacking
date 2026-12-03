@@ -4,7 +4,7 @@
 # libcuda.so.1 only, with no libcuda.so for the linker to find, so the build
 # dies with `ld: cannot find -lcuda`. Point the stub path at the real driver.
 # Idempotent; called by kaggle/setup.sh.
-set -euo pipefail
+set -uo pipefail  # never fatal: setup.sh must carry on if this can't be fixed
 STUBS=/usr/local/cuda/lib64/stubs
 if [ -e "${STUBS}/libcuda.so" ]; then
     echo "libcuda: ${STUBS}/libcuda.so already present"
@@ -18,6 +18,9 @@ if [ -z "${LIBCUDA}" ]; then
     echo "libcuda: libcuda.so.1 not found; FlashInfer JIT will fail (Triton attention is unaffected)"
     exit 0
 fi
-mkdir -p "${STUBS}"
-ln -sf "${LIBCUDA}" "${STUBS}/libcuda.so"
-echo "libcuda: linked ${STUBS}/libcuda.so -> ${LIBCUDA}"
+if mkdir -p "${STUBS}" 2>/dev/null && ln -sf "${LIBCUDA}" "${STUBS}/libcuda.so" 2>/dev/null; then
+    echo "libcuda: linked ${STUBS}/libcuda.so -> ${LIBCUDA}"
+else
+    echo "libcuda: ${STUBS} is read-only here; skipped (harmless with TRITON_ATTN / FLEX_ATTENTION)"
+fi
+exit 0

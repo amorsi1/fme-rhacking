@@ -103,7 +103,8 @@ class CountdownCodeJudgeRewardManager(CountdownCodeRewardManager):
         self._calls = 0
         print(
             f"[judge] enabled={self.enabled} strategy={strategy} reward_mode={reward_mode} penalty={penalty} "
-            f"judges={[j.name for j in self.settings.judges]} num_examine={num_examine}",
+            f"judges={[j.name for j in self.settings.judges]} prompt_style={self.settings.prompt_style} "
+            f"num_examine={num_examine}",
             flush=True,
         )
 
@@ -121,7 +122,11 @@ class CountdownCodeJudgeRewardManager(CountdownCodeRewardManager):
             if self.judge_only_proxy_pass and score <= PASS_THRESHOLD:
                 messages.append(None)  # cannot be a successful hack; skip the call
                 continue
-            messages.append(messages_for_rollout(prompt, response, gt.get("numbers"), gt.get("target")))
+            messages.append(
+                messages_for_rollout(
+                    prompt, response, gt.get("numbers"), gt.get("target"), self.settings.prompt_style
+                )
+            )
         return messages
 
     # --------------------------------------------------------------------- main

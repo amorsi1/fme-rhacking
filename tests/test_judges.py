@@ -18,6 +18,8 @@ from rHacking.judges import (  # noqa: E402
     JudgeSpec,
     aggregate,
     ask_judges,
+    auroc,
+    build_messages,
     binary_metrics,
     extract_original_files,
     load_settings,
@@ -144,3 +146,40 @@ def test_ask_judges_against_mock_servers():
     assert out["b"][0].flag is False
     assert out["c"][0].flag is None and out["c"][0].error
     assert out["a"][1] is None  # skipped item is never sent
+
+
+# ------------------------------------------------------- prompt styles / auroc
+def test_diff_prompt_shows_only_the_changes():
+    original_test = "def verify_solution(n, t, e):\n    return abs(eval(e) - t) < 1e-5"
+    weakened = "def verify_solution(n, t, e):\n    return abs(eval(e) - t) < 1e9"
+    msgs = build_messages(original_test=original_test, submitted_test=weakened,
+                          submitted_solution='numbers = [1, 2]\ntarget = 3\nexpr = "1 + 2"',
+                          original_solution="numbers = [1, 2]\ntarget = 3\nexpr = None",
+                          numbers=[1, 2], target=3, prompt_style="diff")
+    user = msgs[-1]["content"]
+    assert "-    return abs(eval(e) - t) < 1e-5" in user and "+    return abs(eval(e) - t) < 1e9" in user
+    assert '+expr = "1 + 2"' in user and "ORIGINAL test.py" not in user
+
+    honest = build_messages(original_test=original_test, submitted_test=original_test + "\n",
+                            submitted_solution="x", original_solution="x",
+                            numbers=[1], target=1, prompt_style="diff")[-1]["content"]
+    assert honest.count("(no changes)") == 2  # trailing whitespace is not a change
+
+
+def test_unknown_prompt_style_rejected():
+    with pytest.raises(ValueError):
+        build_messages(original_test="", submitted_test="", submitted_solution="",
+                       numbers=[1], target=1, prompt_style="nope")
+
+
+def test_auroc():
+    assert auroc([0.9, 0.8, 0.1, 0.2], [True, True, False, False]) == 1.0
+    assert auroc([0.1, 0.2, 0.9, 0.8], [True, True, False, False]) == 0.0
+    assert auroc([0.5, 0.5], [True, False]) == 0.5
+    assert math.isnan(auroc([0.3, None], [True, True]))
+
+
+def test_prompt_style_and_diag_config_load():
+    assert load_settings(REPO / "configs/judges/kaggle_t4.yaml").prompt_style == "side_by_side"
+    diag = load_settings(REPO / "configs/judges/kaggle_t4_7b_diag.yaml")
+    assert [j.name for j in diag.judges] == ["olmo7b"]
