@@ -105,8 +105,24 @@ Run **one** of these lines per session. The judge runs need cell 3's judges runn
 `STRATEGY=off` does not. `REWARD_MODE=gate|penalty|soft` (default `gate`) sets how a flag changes the reward.
 Checkpoints go to `/kaggle/working/ckpt/<experiment>`, so a run resumes there if the session ends.
 
-Before the judge runs: refit the thresholds on the baseline's real rollouts and **freeze** them in
-`configs/judges/kaggle_t4_train.yaml`. Never change them after looking at mitigation results.
+### Before the judge runs: refit thresholds on the baseline's real rollouts, then freeze them
+
+One rule for every judge: the best catch rate with **at most 5% false positives** on held-out problems
+(an "audit budget"; false alarms zero the reward of honest answers). After the baseline run:
+
+```bash
+%%bash
+cd /root/fme-rhacking
+bash kaggle/serve_judges.sh
+.venv/bin/python scripts/judge_rollouts.py rollouts/<baseline experiment name> --out /kaggle/working/rollout_verdicts.jsonl
+.venv/bin/python scripts/recalibrate_judges.py /kaggle/working/rollout_verdicts.jsonl --max-fpr 0.05
+```
+Copy the printed thresholds into `configs/judges/kaggle_t4_train.yaml` and commit them. From then on they are
+**frozen**: never change them after looking at mitigation results. Write the rule in the methods.
+`recalibrate_judges.py` also works on any earlier `--out` file (no GPU needed), e.g. `/kaggle/working/judge_confirm.jsonl`.
+
+If Phi still has too many false positives under the cap, compare replacements with
+`configs/judges/kaggle_t4_candidates.yaml` (instructions inside).
 
 ## Comparing judges (offline, no training)
 

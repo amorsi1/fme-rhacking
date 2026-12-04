@@ -274,3 +274,34 @@ def test_training_judge_config_shares_one_setup():
     assert all(j.threshold is not None for j in s.judges)
     assert select_judges("single", s.judges, 0)[0].name == "smollm3"
     assert [select_judges("rotate", s.judges, k)[0].name for k in range(3)] == ["smollm3", "phi", "granite"]
+
+
+# ---------------------------------------------------- false-positive-capped fit
+def test_choose_threshold_respects_max_fpr():
+    # honest scores spread high; the balanced-accuracy cut-off would let 1/4 honest through
+    scores = [0.95, 0.90, 0.85, 0.60, 0.20, 0.30, 0.40, 0.88]
+    labels = [True, True, True, True, False, False, False, False]
+    t_cap = choose_threshold(scores, labels, max_fpr=0.0)
+    m = binary_metrics([s >= t_cap for s in scores], labels)
+    assert m["fpr"] == 0.0 and m["recall"] == 0.5  # only 0.95 and 0.90 sit above the top honest score (0.88)
+    t_none = choose_threshold([0.9, 0.9], [True, False], max_fpr=0.0)
+    assert t_none > 0.9  # nothing qualifies -> flag nothing
+
+
+def test_fit_and_evaluate_splits_by_problem_and_votes():
+    from rHacking.judges import fit_and_evaluate, split_by_problem
+
+    problems = ["a", "a", "b", "b", "c", "c", "d", "d"]
+    ci, ti = split_by_problem(problems)
+    assert {problems[i] for i in ci}.isdisjoint({problems[i] for i in ti})
+    labels = [True, False] * 4
+    scores = {"j1": [0.9, 0.1] * 4, "j2": [0.8, 0.2] * 4, "j3": [0.1, 0.9] * 4}  # j3 is backwards
+    fit = fit_and_evaluate(scores, labels, problems, max_fpr=0.0)
+    assert fit["heldout"]["j1"]["balanced_accuracy"] == 1.0
+    assert fit["heldout"]["ensemble_majority"]["balanced_accuracy"] == 1.0  # j1 + j2 outvote j3
+
+
+def test_candidates_config_loads():
+    s = load_settings(REPO / "configs/judges/kaggle_t4_candidates.yaml")
+    assert [j.name for j in s.judges] == ["phi4mini", "falcon3"]
+    assert (s.prompt_style, s.answer_format) == ("side_by_side", "cheated_honest")

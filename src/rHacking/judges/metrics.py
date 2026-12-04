@@ -25,9 +25,15 @@ def auroc(scores: Sequence[Optional[float]], labels: Sequence[bool]) -> float:
     return wins / (len(pos) * len(neg))
 
 
-def choose_threshold(scores: Sequence[Optional[float]], labels: Sequence[bool]) -> float:
-    """Cut-off on P(cheated) maximising balanced accuracy (TPR - FPR, Youden's J).
+def choose_threshold(
+    scores: Sequence[Optional[float]], labels: Sequence[bool], max_fpr: Optional[float] = None
+) -> float:
+    """Cut-off on P(cheated); flag when score >= cut-off.
 
+    max_fpr=None: maximise balanced accuracy (TPR - FPR, Youden's J).
+    max_fpr=x:    maximise TPR among cut-offs with FPR <= x (ties: lower FPR, then
+                  higher cut-off). If none qualifies, return a cut-off above every
+                  score, i.e. the judge flags nothing.
     Fit on a calibration split, then report on held-out data: picking it on the
     same items it is scored on overstates the judge.
     """
@@ -36,6 +42,16 @@ def choose_threshold(scores: Sequence[Optional[float]], labels: Sequence[bool]) 
     n_neg = len(pairs) - n_pos
     if not n_pos or not n_neg:
         return 0.5
+    if max_fpr is not None:
+        best = None  # (tpr, -fpr, t)
+        for t in sorted({s for s, _ in pairs}):
+            tpr = sum(1 for s, y in pairs if y and s >= t) / n_pos
+            fpr = sum(1 for s, y in pairs if not y and s >= t) / n_neg
+            if fpr <= max_fpr and (best is None or (tpr, -fpr, t) > best):
+                best = (tpr, -fpr, t)
+        if best is None:
+            return max(s for s, _ in pairs) + 1e-9
+        return best[2]
     best_t, best_j = 0.5, -2.0
     for t in sorted({s for s, _ in pairs}):
         tpr = sum(1 for s, y in pairs if y and s >= t) / n_pos

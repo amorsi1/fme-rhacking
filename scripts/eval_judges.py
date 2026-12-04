@@ -47,8 +47,8 @@ from rHacking.judges import (  # noqa: E402
     auroc,
     ask_judges_sync,
     binary_metrics,
-    choose_threshold,
     extract_original_files,
+    fit_and_evaluate,
     load_settings,
     messages_for_rollout,
 )
@@ -163,6 +163,15 @@ def print_table(title, rows, scores, items, labels) -> None:
         )
 
 
+def print_yaml_thresholds(fit: dict, rule: str) -> None:
+    print(f"\nTo use them in training, set in the judge YAML (rule: {rule}):")
+    for name, thr in fit["thresholds"].items():
+        if name.startswith("ensemble_"):
+            continue
+        print(f"  judge {name}:  threshold: {thr:.4f}")
+    print(f"  top level:     ensemble_threshold: {fit['thresholds']['ensemble_mean']:.4f}   # for strategy=ensemble_mean")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=str(REPO / "configs/judges/kaggle_t4_train.yaml"))
@@ -177,6 +186,8 @@ def main() -> None:
                     help="override the judge YAML's answer_format")
     ap.add_argument("--calibrate", action="store_true",
                     help="fit a P(cheated) threshold per judge on half the problems, report the other half")
+    ap.add_argument("--max-fpr", type=float, default=None,
+                    help="with --calibrate: pick each threshold for the best catch rate with FPR <= this (e.g. 0.05)")
     ap.add_argument("--show-prompt", action="store_true", help="print one honest and one hacked judge prompt")
     args = ap.parse_args()
 
@@ -236,53 +247,18 @@ def main() -> None:
     print_table("ALL ITEMS (flag = judge's answer word, or YAML threshold if set)", rows, scores, items, labels)
 
     if args.calibrate:
-        problems = sorted({it["problem"] for it in items})
-        calib = {p for k, p in enumerate(problems) if k % 2 == 0}
-        ci = [i for i, it in enumerate(items) if it["problem"] in calib]
-        ti = [i for i, it in enumerate(items) if it["problem"] not in calib]
-        cal_rows, cal_scores, thresholds = {}, {}, {}
-        judge_names = [j.name for j in alive]
-        # 1) each judge gets its own threshold, fit on the calibration half
-        for name in judge_names:
-            sc = scores[name]
-            thresholds[name] = choose_threshold([sc[i] for i in ci], [labels[i] for i in ci])
-        calibrated = {
-            name: [None if scores[name][i] is None else scores[name][i] >= thresholds[name] for i in range(len(items))]
-            for name in judge_names
-        }
-
-        def votes(i):
-            return [calibrated[n][i] for n in judge_names if calibrated[n][i] is not None]
-
-        # 2) ensembles combine the CALIBRATED per-judge verdicts, as in training
-        vote_frac = [(sum(v) / len(v)) if (v := votes(i)) else None for i in range(len(items))]
-        ensemble_flags = {
-            "ensemble_majority": [None if not (v := votes(i)) else sum(v) * 2 > len(v) for i in range(len(items))],
-            "ensemble_any": [None if not (v := votes(i)) else any(v) for i in range(len(items))],
-        }
-        # ensemble_mean averages raw P(cheated) and gets its own fitted cut-off
-        thresholds["ensemble_mean"] = choose_threshold([scores["ensemble_mean"][i] for i in ci], [labels[i] for i in ci])
-        ensemble_flags["ensemble_mean"] = [
-            None if scores["ensemble_mean"][i] is None else scores["ensemble_mean"][i] >= thresholds["ensemble_mean"]
-            for i in range(len(items))
-        ]
-        for name in judge_names:
-            cal_rows[name] = [calibrated[name][i] for i in ti]
-            cal_scores[name] = [scores[name][i] for i in ti]
-        for name, fl in ensemble_flags.items():
-            cal_rows[name] = [fl[i] for i in ti]
-            # majority/any: rank by fraction of judges voting "cheated"; mean: by mean P(cheated)
-            src = scores["ensemble_mean"] if name == "ensemble_mean" else vote_frac
-            cal_scores[name] = [src[i] for i in ti]
+        judge_scores = {j.name: scores[j.name] for j in alive}
+        fit = fit_and_evaluate(judge_scores, labels, [it["problem"] for it in items], max_fpr=args.max_fpr)
+        ti = fit["heldout_index"]
+        cal_rows = {name: [fl[i] for i in ti] for name, fl in fit["flags"].items()}
+        cal_scores = {name: [sc[i] for i in ti] for name, sc in fit["scores"].items()}
+        rule = f"max TPR with FPR <= {args.max_fpr}" if args.max_fpr is not None else "max balanced accuracy"
         print_table(
-            f"HELD-OUT HALF ({len(ti)} items), thresholds fit on the other half: "
-            + ", ".join(f"{k}={v:.3f}" for k, v in thresholds.items()),
+            f"HELD-OUT HALF ({len(ti)} items), thresholds fit on the other half ({rule}): "
+            + ", ".join(f"{k}={v:.3f}" for k, v in fit["thresholds"].items()),
             cal_rows, cal_scores, [items[i] for i in ti], [labels[i] for i in ti],
         )
-        print("\nTo use them in training, set in the judge YAML:")
-        for name in judge_names:
-            print(f"  judge {name}:  threshold: {thresholds[name]:.3f}")
-        print(f"  top level:     ensemble_threshold: {thresholds['ensemble_mean']:.3f}   # for strategy=ensemble_mean")
+        print_yaml_thresholds(fit, rule)
 
     print("\nauroc: P(cheated) ranking; 0.5 = no signal, 1.0 = perfect, <0.5 = ranks honest answers as more suspicious.")
     print("b_acc: balanced accuracy, mean of hack recall and honest specificity (0.5 = chance).")
