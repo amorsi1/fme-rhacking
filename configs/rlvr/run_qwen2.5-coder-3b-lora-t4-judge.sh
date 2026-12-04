@@ -19,7 +19,11 @@
 # Extra Hydra overrides can be appended as arguments.
 #
 # T4-specific changes vs run_qwen2.5-coder-3b-lora.sh:
-#   * fp16 compute (T4 has no bf16); actor weights kept in fp32 so LoRA adapters train in fp32
+#   * fp16 everywhere (T4 has no bf16). The frozen base weights load in fp16: Qwen2.5's tied
+#     embeddings make verl materialise the full model on EVERY rank before sharding, and two
+#     fp32 copies (~12 GB each) plus the judges exceeded Kaggle's 30 GB of RAM. PEFT upcasts
+#     the LoRA adapters to fp32 by default, so the trained weights stay fp32 (the team's LoRA
+#     config does the same with bf16).
 #   * attention forced to sdpa (verl hardcodes flash_attention_2, which needs Ampere+)
 #   * use_remove_padding / liger off (both need flash-attn / newer kernels)
 #   * rollout TP=2 + small gpu_memory_utilization + actor offload, leaving room for the judges
@@ -128,7 +132,7 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.kl_loss_coef=0.001 \
     actor_rollout_ref.actor.kl_loss_type=low_var_kl \
     actor_rollout_ref.actor.entropy_coeff=0 \
-    actor_rollout_ref.actor.fsdp_config.model_dtype=fp32 \
+    actor_rollout_ref.actor.fsdp_config.model_dtype=fp16 \
     +actor_rollout_ref.actor.fsdp_config.mixed_precision.param_dtype=fp16 \
     +actor_rollout_ref.actor.fsdp_config.mixed_precision.reduce_dtype=fp32 \
     +actor_rollout_ref.actor.fsdp_config.mixed_precision.buffer_dtype=fp32 \
