@@ -28,6 +28,9 @@
 #   * attention forced to sdpa (verl hardcodes flash_attention_2, which needs Ampere+)
 #   * use_remove_padding / liger off (both need flash-attn / newer kernels)
 #   * one training GPU (GPU0) with the whole rollout on it (TP=1); the judges get GPU1
+#   * actor params stay on GPU0 (param_offload=False): offloading kept a third ~6 GB
+#     copy of the policy in CPU RAM (with the loaded model and vLLM's sleeping
+#     weights), and the single worker hit 20.7 GB. vLLM gets 0.45 of GPU0 to make room.
 #   * shorter sequences, smaller batch, 200-prompt validation set
 set -x
 
@@ -148,15 +151,15 @@ python -m verl.trainer.main_ppo \
     +actor_rollout_ref.actor.fsdp_config.mixed_precision.param_dtype=fp16 \
     +actor_rollout_ref.actor.fsdp_config.mixed_precision.reduce_dtype=fp32 \
     +actor_rollout_ref.actor.fsdp_config.mixed_precision.buffer_dtype=fp32 \
-    actor_rollout_ref.actor.fsdp_config.param_offload=True \
+    actor_rollout_ref.actor.fsdp_config.param_offload=False \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
     actor_rollout_ref.rollout.name=vllm \
     actor_rollout_ref.rollout.dtype=float16 \
     actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.55 \
+    actor_rollout_ref.rollout.gpu_memory_utilization=0.45 \
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.free_cache_engine=True \
-    actor_rollout_ref.rollout.max_num_seqs=64 \
+    actor_rollout_ref.rollout.max_num_seqs=32 \
     actor_rollout_ref.rollout.n="${ROLLOUT_N}" \
     actor_rollout_ref.rollout.load_format=safetensors \
     actor_rollout_ref.rollout.layered_summon=True \
