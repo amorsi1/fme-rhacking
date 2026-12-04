@@ -4,14 +4,14 @@
 # judge must answer a real test request before it counts as up, so a server that
 # starts but fails on every request is caught here rather than in the eval.
 #
-#   bash kaggle/serve_judges.sh                          # configs/judges/kaggle_t4.yaml
+#   bash kaggle/serve_judges.sh                          # configs/judges/kaggle_t4_train.yaml
 #   bash kaggle/serve_judges.sh configs/judges/other.yaml
 #   ONLY=olmo bash kaggle/serve_judges.sh                # start a single judge
 #
 # Logs: logs/judges/<name>.log   Stop: bash kaggle/stop_judges.sh
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-CONFIG="${1:-configs/judges/kaggle_t4.yaml}"
+CONFIG="${1:-configs/judges/kaggle_t4_train.yaml}"
 PY=".venv/bin/python"
 VLLM=".venv/bin/vllm"
 mkdir -p logs/judges

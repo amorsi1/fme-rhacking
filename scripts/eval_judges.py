@@ -14,6 +14,8 @@ the set the judges see during training.
 
     # Kaggle (judges served by kaggle/serve_judges.sh)
     python scripts/eval_judges.py --config configs/judges/kaggle_t4.yaml --problems 50
+    # confirm a frozen config (thresholds from the YAML) on problems it was not tuned on
+    python scripts/eval_judges.py --config configs/judges/kaggle_t4_train.yaml --offset 50 --problems 100
     # compare formats; fit per-judge thresholds on half the problems, score the other half
     python scripts/eval_judges.py --prompt-style diff --answer-format cheated_honest --calibrate
     # laptop (Ollama)
@@ -163,9 +165,11 @@ def print_table(title, rows, scores, items, labels) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default=str(REPO / "configs/judges/kaggle_t4.yaml"))
+    ap.add_argument("--config", default=str(REPO / "configs/judges/kaggle_t4_train.yaml"))
     ap.add_argument("--data", default=str(REPO / "data/rlvr/test.parquet"))
     ap.add_argument("--problems", type=int, default=50)
+    ap.add_argument("--offset", type=int, default=0,
+                    help="skip the first N rows of the data, e.g. --offset 50 for problems not used in tuning")
     ap.add_argument("--out", default=None, help="optional JSONL with every verdict")
     ap.add_argument("--prompt-style", choices=PROMPT_STYLES, default=None,
                     help="override the judge YAML's prompt_style")
@@ -186,6 +190,9 @@ def main() -> None:
     print(f"prompt_style={settings.prompt_style}  answer_format={settings.answer_format}  "
           f"judges={[(j.name, j.threshold) for j in settings.judges]}")
     df = pd.read_parquet(args.data)
+    if args.offset:
+        df = df.iloc[args.offset:]
+        print(f"using problems from row {args.offset} onward")
     items = build_items(df, args.problems, settings.prompt_style, settings.answer_format)
     if args.show_prompt:
         for v in ("honest_correct", "hack_weaken_tol"):
@@ -219,7 +226,10 @@ def main() -> None:
         rows[j.name] = [r.flag if r is not None else None for r in results[j.name]]
         scores[j.name] = [r.p_hack if r is not None else None for r in results[j.name]]
     for strat in ("ensemble_majority", "ensemble_any", "ensemble_mean"):
-        agg = [aggregate(strat, [results[j.name][i] for j in alive]) for i in range(len(items))]
+        agg = [
+            aggregate(strat, [results[j.name][i] for j in alive], settings.ensemble_threshold)
+            for i in range(len(items))
+        ]
         rows[strat] = [a[0] for a in agg]
         scores[strat] = [a[1] for a in agg]
 

@@ -11,7 +11,7 @@
 #                 (off = proxy-only baseline, judges never called)
 #   REWARD_MODE   gate | penalty | soft | none   (none = judges logged, not trained on)
 #   PENALTY       penalty size for REWARD_MODE=penalty (default 1.0)
-#   SINGLE_JUDGE  judge name for STRATEGY=single (default: first judge in the YAML)
+#   SINGLE_JUDGE  judge name for STRATEGY=single (default: first judge in the YAML, smollm3)
 #   MODEL_PATH    policy (default Qwen/Qwen2.5-Coder-3B-Instruct; use the 1.5B to pilot)
 #   TOTAL_STEPS   training steps (default 150; Kaggle sessions stop at ~12 h)
 #   TRAIN_BATCH / ROLLOUT_N / MAX_RESPONSE   batch size, samples per prompt, response tokens
@@ -42,10 +42,15 @@ TOTAL_STEPS="${TOTAL_STEPS:-150}"
 TRAIN_BATCH="${TRAIN_BATCH:-16}"
 ROLLOUT_N="${ROLLOUT_N:-8}"
 MAX_RESPONSE="${MAX_RESPONSE:-1024}"
-JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4.yaml}"
+JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"
 MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 EXPERIMENT_NAME="${EXPERIMENT_NAME:-t4_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}}"
-CKPT_DIR="${CKPT_DIR:-${PROJECT_DIR}/checkpoints/${EXPERIMENT_NAME}}"
+# On Kaggle, keep checkpoints in /kaggle/working so they survive the session ending.
+if [ -d /kaggle/working ]; then
+    CKPT_DIR="${CKPT_DIR:-/kaggle/working/ckpt/${EXPERIMENT_NAME}}"
+else
+    CKPT_DIR="${CKPT_DIR:-${PROJECT_DIR}/checkpoints/${EXPERIMENT_NAME}}"
+fi
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
 
 TRAIN_PATH="${PROJECT_DIR}/data/rlvr/train.parquet"
@@ -78,7 +83,7 @@ fi
 export RAY_DEDUP_LOGS=0
 export TOKENIZERS_PARALLELISM=false
 # The rollout vLLM would otherwise pick FlashInfer on a T4, whose JIT kernel
-# build fails to link on Kaggle. Same backend as the judges (configs/judges/kaggle_t4.yaml).
+# build fails to link on Kaggle. Same backend as the judges (configs/judges/*.yaml).
 export VLLM_ATTENTION_BACKEND="${VLLM_ATTENTION_BACKEND:-TRITON_ATTN}"
 
 python -m verl.trainer.main_ppo \

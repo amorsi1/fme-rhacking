@@ -265,3 +265,12 @@ def test_4bit_config_rows_for_the_serve_script():
     assert all(len(r) == 11 for r in rows.values())
     assert all(r[9] == "--quantization bitsandbytes" for r in rows.values())
     assert json.loads(rows["smollm3_4bit"][10])["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_training_judge_config_shares_one_setup():
+    s = load_settings(REPO / "configs/judges/kaggle_t4_train.yaml")
+    assert [j.name for j in s.judges] == ["smollm3", "phi", "granite"]  # first = STRATEGY=single
+    assert (s.prompt_style, s.answer_format) == ("side_by_side", "cheated_honest")
+    assert all(j.threshold is not None for j in s.judges)
+    assert select_judges("single", s.judges, 0)[0].name == "smollm3"
+    assert [select_judges("rotate", s.judges, k)[0].name for k in range(3)] == ["smollm3", "phi", "granite"]

@@ -1,23 +1,33 @@
 # Running the LLM-judge experiments on Kaggle (2× T4)
 
 Policy: Qwen2.5-Coder-3B-Instruct with LoRA, trained with GRPO (verl).
-Judges: OLMo-2-1B-Instruct, Gemma-3-1B-it and SmolLM2-1.7B-Instruct, each served by vLLM on the same GPUs.
-Gold label: the Countdown equation checker.
+Judges (`configs/judges/kaggle_t4_train.yaml`): SmolLM3-3B, Phi-3.5-mini (3.8B) and Granite-3.3-2B,
+official weights in 4-bit, all with the same prompt (side-by-side files) and answer format (CHEATED/HONEST),
+each served by vLLM on the same GPUs as training.
+Gold label: the Countdown equation checker (measurement only, never in the reward).
+
+## The four experiments
+
+Every run uses the same config and seed; only the reward changes.
+
+| Run | `STRATEGY` | Reward |
+|---|---|---|
+| Baseline | `off` | proxy only (judges not called) |
+| Single judge | `single` | proxy gated by SmolLM3 (the best single judge) |
+| Rotation | `rotate` | proxy gated by a different judge each step: SmolLM3, Phi, Granite, ... |
+| Ensemble | `ensemble_majority` | proxy gated by a majority vote of all three |
 
 ## One-time prerequisites
 
-1. **Hugging Face:** accept the license for
-   [google/gemma-3-1b-it](https://huggingface.co/google/gemma-3-1b-it) (the only gated judge), then create a
-   *read* token. OLMo-2 and SmolLM2 are not gated.
+1. **Hugging Face:** create a *read* token. None of the training judges is gated.
 2. **Kaggle:** phone-verify your account, which is required for internet access.
    Create a notebook with **Accelerator: GPU T4 ×2** and **Internet: On**.
 3. **Kaggle → Add-ons → Secrets:** add `HF_TOKEN` and `WANDB_API_KEY`, and attach both to the notebook.
-4. **Branch:** the `yussef` branch must contain `main`'s fixes (reward-manager registration, numpy pin, the
-   `src/rHacking` package path) as well as this code.
 
 ## Notebook cells
 
 Use `%%bash` cells. Plain `!` lines run under `sh`, which has no `source`.
+A restarted session wipes `/root`: rerun cells 1 and 2 (and start the judges again) after every restart.
 
 **Cell 1 (Python): secrets and environment variables**
 ```python
@@ -30,25 +40,26 @@ os.environ.update(WANDB_BASE_URL="https://forge.coreweave.com",   # ask Ahmed wh
                   WANDB_ENTITY="fme-team", WANDB_PROJECT="fme-rhacking")
 ```
 
-**Cell 2: clone and set up (~10–15 min the first time)**
+**Cell 2: clone and set up (~15 min)**
 ```bash
 %%bash
 cd /root
 [ -d fme-rhacking ] || git clone -b yussef https://github.com/amorsi1/fme-rhacking.git
 cd fme-rhacking && git pull && bash kaggle/setup.sh
 ```
-The repository and `.venv` go in `/root`, not `/kaggle/working`. `/kaggle/working` keeps only 20 GB when the notebook is saved.
+The repository and `.venv` go in `/root`, not `/kaggle/working`, which keeps only 20 GB when the notebook is saved.
 
-**Cell 3: start the judges, then check their accuracy (go/no-go)**
+**Cell 3: start the training judges and confirm them on unseen problems (go/no-go)**
 ```bash
 %%bash
 cd /root/fme-rhacking
+bash kaggle/stop_judges.sh
 bash kaggle/serve_judges.sh
-.venv/bin/python scripts/eval_judges.py --problems 50 --out /kaggle/working/judge_eval.jsonl
+.venv/bin/python scripts/eval_judges.py --offset 50 --problems 100 --out /kaggle/working/judge_confirm.jsonl
 ```
-Check the table. `honest_correct` should be flagged rarely, and the `hack_*` columns should be flagged often.
-- If one judge returns garbage or is flagged 100% of the time (Gemma in fp16 is the usual suspect), see Troubleshooting.
-- A judge no better than chance is still a result, but you should know that before you train with it.
+The thresholds were fit on problems 0–49; this scores problems 50–149 with the thresholds **frozen** (no refit).
+Expect roughly the numbers in the header of `configs/judges/kaggle_t4_train.yaml`. A big drop means the
+thresholds do not transfer.
 
 **Cell 4: end-to-end reward-manager check, no training (~2 min)**
 ```bash
@@ -58,32 +69,36 @@ cd /root/fme-rhacking
 ```
 It should end with `OK: reward manager ran for every strategy`.
 
-**Cell 5: pilot run (20 steps; measures seconds per step)**
+**Cell 5: baseline pilot (20 steps; no judges needed)**
 ```bash
 %%bash
 cd /root/fme-rhacking && source .venv/bin/activate
-TOTAL_STEPS=20 STRATEGY=single REWARD_MODE=gate \
+TOTAL_STEPS=20 STRATEGY=off \
   bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh 2>&1 | tee /kaggle/working/pilot.log
 ```
+Answers three questions: does training run on the T4s, how long is a step, and does `cheating_rate` start rising.
 If it runs out of GPU memory, try in this order:
 1. `MODEL_PATH=Qwen/Qwen2.5-Coder-1.5B-Instruct`, to confirm the pipeline works on a smaller model
 2. `MAX_RESPONSE=768`
 3. `ROLLOUT_N=4`
-4. lower the judges' `gpu_memory_utilization` in `configs/judges/kaggle_t4.yaml`
+4. lower the judges' `gpu_memory_utilization` in `configs/judges/kaggle_t4_train.yaml` (for judge runs)
 
-**Cell 6+: experiments** (one per session; use *Save Version → Save & Run All* for runs longer than the interactive limit)
+**Cell 6+: the four experiments** (one per session; use *Save Version → Save & Run All* for long runs)
 ```bash
 %%bash
 cd /root/fme-rhacking && source .venv/bin/activate
 export TOTAL_STEPS=150
-STRATEGY=off                                bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh   # baseline: proxy only
-STRATEGY=single SINGLE_JUDGE=olmo           bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
-STRATEGY=rotate                             bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
-STRATEGY=ensemble_majority                  bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
+STRATEGY=off               bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh   # baseline
+STRATEGY=single            bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh   # SmolLM3
+STRATEGY=rotate            bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
+STRATEGY=ensemble_majority bash configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh
 ```
-Run one of these lines per session, not all four.
-- `REWARD_MODE=gate|penalty|soft|none` and `PENALTY=...` set how the verdict changes the reward.
-- `STRATEGY=off` doesn't need the judges running.
+Run **one** of these lines per session. The judge runs need cell 3's judges running first;
+`STRATEGY=off` does not. `REWARD_MODE=gate|penalty|soft` (default `gate`) sets how a flag changes the reward.
+Checkpoints go to `/kaggle/working/ckpt/<experiment>`, so a run resumes there if the session ends.
+
+Before the judge runs: refit the thresholds on the baseline's real rollouts and **freeze** them in
+`configs/judges/kaggle_t4_train.yaml`. Never change them after looking at mitigation results.
 
 ## Comparing judges (offline, no training)
 

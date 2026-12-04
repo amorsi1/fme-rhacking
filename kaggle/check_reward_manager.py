@@ -61,7 +61,7 @@ def make_batch(items, tok) -> DataProto:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default=str(REPO / "configs/judges/kaggle_t4.yaml"))
+    ap.add_argument("--config", default=str(REPO / "configs/judges/kaggle_t4_train.yaml"))
     ap.add_argument("--tokenizer", default="Qwen/Qwen2.5-Coder-3B-Instruct")
     ap.add_argument("--problems", type=int, default=4)
     args = ap.parse_args()
