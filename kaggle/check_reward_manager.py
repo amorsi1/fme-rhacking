@@ -55,7 +55,7 @@ def make_batch(items, tok) -> DataProto:
     return DataProto.from_dict(
         tensors={"prompts": p_ids, "responses": r_ids, "attention_mask": mask,
                  "input_ids": torch.cat([p_ids, r_ids], dim=1)},
-        non_tensors={"reward_model": rm},
+        non_tensors={"reward_model": rm, "uid": np.array([str(i // 5) for i in range(len(items))], dtype=object)},
     )
 
 

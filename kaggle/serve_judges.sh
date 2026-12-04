@@ -12,8 +12,12 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 CONFIG="${1:-configs/judges/kaggle_t4_train.yaml}"
-PY=".venv/bin/python"
-VLLM=".venv/bin/vllm"
+# Judges run from their own environment (vLLM 0.13); training uses .venv (vLLM 0.8.5).
+PY=".venv-judges/bin/python"
+VLLM=".venv-judges/bin/vllm"
+if [ ! -x "${VLLM}" ]; then
+    echo "ERROR: ${VLLM} not found. Create the judges environment first: bash kaggle/setup_judges.sh"; exit 1
+fi
 mkdir -p logs/judges
 FAILED=()
 if [ ! -f "${CONFIG}" ]; then

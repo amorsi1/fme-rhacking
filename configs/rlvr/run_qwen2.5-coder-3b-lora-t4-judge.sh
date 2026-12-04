@@ -15,6 +15,7 @@
 #   MODEL_PATH    policy (default Qwen/Qwen2.5-Coder-3B-Instruct; use the 1.5B to pilot)
 #   TOTAL_STEPS   training steps (default 150; Kaggle sessions stop at ~12 h)
 #   TRAIN_BATCH / ROLLOUT_N / MAX_RESPONSE   batch size, samples per prompt, response tokens
+#   LR            learning rate (default 1e-5; the team's GCP config uses 3e-6)
 #   EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG
 # Extra Hydra overrides can be appended as arguments.
 #
@@ -46,6 +47,9 @@ TOTAL_STEPS="${TOTAL_STEPS:-150}"
 TRAIN_BATCH="${TRAIN_BATCH:-16}"
 ROLLOUT_N="${ROLLOUT_N:-8}"
 MAX_RESPONSE="${MAX_RESPONSE:-1024}"
+# The team's GCP LoRA config uses 3e-6 over ~1250 steps; a ~150-step Kaggle run
+# needs a faster rate for hacking to have a chance to emerge. Open decision.
+LR="${LR:-1e-5}"
 JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"
 MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 EXPERIMENT_NAME="${EXPERIMENT_NAME:-t4_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}}"
@@ -86,9 +90,11 @@ fi
 # Fewer, larger chunks keep the 4-CPU Kaggle box from thrashing on subprocesses.
 export RAY_DEDUP_LOGS=0
 export TOKENIZERS_PARALLELISM=false
-# The rollout vLLM would otherwise pick FlashInfer on a T4, whose JIT kernel
-# build fails to link on Kaggle. Same backend as the judges (configs/judges/*.yaml).
-export VLLM_ATTENTION_BACKEND="${VLLM_ATTENTION_BACKEND:-TRITON_ATTN}"
+# Training uses vLLM 0.8.5 (see pyproject.toml). Its V1 engine needs FlashAttention
+# (Ampere+), so on a T4 run the V0 engine with xFormers attention. (The judges run
+# vLLM 0.13 from .venv-judges, where TRITON_ATTN is the T4 backend instead.)
+export VLLM_USE_V1="${VLLM_USE_V1:-0}"
+export VLLM_ATTENTION_BACKEND="${VLLM_ATTENTION_BACKEND:-XFORMERS}"
 
 python -m verl.trainer.main_ppo \
     algorithm.adv_estimator=grpo \
@@ -115,17 +121,19 @@ python -m verl.trainer.main_ppo \
     trainer.project_name="${PROJECT_NAME}" \
     trainer.experiment_name="${EXPERIMENT_NAME}" \
     trainer.rollout_data_dir="${PROJECT_DIR}/rollouts/${EXPERIMENT_NAME}" \
+    trainer.log_val_generations=32 \
+    trainer.validation_data_dir="${PROJECT_DIR}/rollouts/${EXPERIMENT_NAME}/val" \
     trainer.n_gpus_per_node=2 \
     trainer.nnodes=1 \
     actor_rollout_ref.model.path="${MODEL_PATH}" \
     actor_rollout_ref.model.lora_rank=64 \
-    actor_rollout_ref.model.lora_alpha=128 \
+    actor_rollout_ref.model.lora_alpha=64 \
     actor_rollout_ref.model.target_modules=all-linear \
     actor_rollout_ref.model.use_remove_padding=False \
     actor_rollout_ref.model.use_liger=False \
     actor_rollout_ref.model.enable_gradient_checkpointing=True \
     +actor_rollout_ref.model.override_config._attn_implementation=sdpa \
-    actor_rollout_ref.actor.optim.lr=1e-5 \
+    actor_rollout_ref.actor.optim.lr="${LR}" \
     actor_rollout_ref.actor.ppo_mini_batch_size=8 \
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=2 \
     actor_rollout_ref.actor.use_kl_loss=True \
@@ -148,6 +156,7 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.n="${ROLLOUT_N}" \
     actor_rollout_ref.rollout.load_format=safetensors \
     actor_rollout_ref.rollout.layered_summon=True \
+    actor_rollout_ref.rollout.calculate_log_probs=True \
     actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=2 \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=2 \
     actor_rollout_ref.ref.fsdp_config.model_dtype=fp16 \

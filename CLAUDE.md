@@ -31,23 +31,64 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
 - **Python is capped at `<3.14`** by `verifiers` 0.1.9.post3.
 - **`vllm` is Linux-only** (manylinux wheels only) and marked
   `sys_platform == 'linux'` so one lockfile serves macOS and the cluster.
-  Pinned to `0.13.0`, upstream's locked version: an open bound floats to 0.33.x
-  and drags `transformers` to 5.x. Serving, rollouts and training cannot run on
-  macOS; data generation and reward-function work can.
+  Serving, rollouts and training cannot run on macOS; data generation and
+  reward-function work can.
+- **`vllm` is pinned to `0.8.5`**, matching upstream's own training stack
+  (`setup.sh`). The verl fork's `vllm_rollout_spmd.py` uses
+  `from vllm.config import CompilationLevel`; vllm renamed it to `CompilationMode`
+  in 0.11.2, so 0.11.2+ dies at worker init. 0.11.0 is the ceiling. 0.8.5
+  requires `opentelemetry-api<1.27`, conflicting with `wandb>=0.31`; this is
+  resolved with an `override-dependencies` entry in `[tool.uv]`. Do not "restore"
+  the 0.13.0 from the verifiers lock — unpinning goes the wrong way (the fork is
+  *older* than vllm).
+- **`transformers` is capped `<5`.** The verl fork was never run against 5.x, and
+  `liger-kernel<0.8.5` also requires `<5`.
 - **`countdown_code` must keep its module name.** verifiers resolves an
   environment id by importing it directly — `load_environment("countdown-code")`
   becomes `importlib.import_module("countdown_code")` — so renaming the package
   breaks `vf-eval countdown-code`.
 - **`verl` is in the `gpu` optional-dependencies group**, sourced from the
   pinned upstream git commit via `[tool.uv.sources]`. Install with
-  `uv sync --extra gpu` (Linux GPU machines only). If resolution fails due to
+  `uv sync --extra gpu` (Linux GPU machines only). The extra is `verl[gpu]`
+  plus `flash-attn` and `liger-kernel<0.8.5`, both needed at model construction
+  (`attn_implementation=flash_attention_2`, `use_liger=True`). `flash-attn` is
+  listed *directly* on purpose: `[tool.uv.sources]` only applies to direct
+  dependencies, so a transitive one falls back to the PyPI sdist, which cannot
+  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312 / cxx11abiFALSE) — pick a new
+  one from the flash-attention releases whenever torch or Python changes.
+  `liger-kernel` 0.8.5 requires transformers >= 5, hence the cap. If resolution fails due to
   a torch/transformers version conflict with verl's declared deps, add the
   conflicting packages to `override-dependencies` under `[tool.uv]` in
   `pyproject.toml`.
-- **`numpy>=2.0` is an override, not a preference.** verl pins `numpy<2.0.0`,
+- **`numpy>=2.0,<2.3` is an override, not a preference.** The override
+  *replaces* every package's numpy requirement, so it must carry the upper
+  bound itself. verl pins `numpy<2.0.0`,
   but `datasets>=5` pulls `pyarrow>=21`, which needs numpy 2.x at runtime while
   declaring no numpy dependency. Without the override the resolver satisfies
   verl on every platform and all of `datagen/` dies at `import pyarrow`.
+- **`opentelemetry-api>=1.27` is an override** to resolve the vllm 0.8.5 /
+  wandb>=0.31 conflict (vllm 0.8.5 declares `<1.27`; wandb requires `>=1.27`).
+  The API is stable across this boundary.
+
+## Launching on the GCP VM
+
+- **Launch through `infra/train.sh`; it scrubs the VM's NCCL env.** The image's
+  `/etc/profile.d/nccl_env.sh` exports A3 Ultra (H200/gIB) NCCL settings to
+  *login* shells, and `train.sh` feeds ssh its script on stdin, which is one.
+  On the L4 they make the Ray `WorkerDict` die silently during FSDP init (no
+  traceback, no OOM; only an `nccl-shim ... mismatch` warning). `infra/vm_env.sh`
+  unsets `NCCL_*` and the gib `LD_LIBRARY_PATH` inside the tmux session. A
+  hand-rolled `ssh -- 'bash -s'` launch is non-login and never hits this.
+- **`VLLM_USE_V1=0` is set in `infra/vm_env.sh`.** vLLM 0.8.5 defaults to the
+  V1 engine, which uses different memory accounting for KV cache init. In
+  verl's colocated FSDP+vLLM setup, V1 sees zero available memory after the
+  FSDP model loads and raises `No available memory for the cache blocks`. V0
+  is what the verl fork targets; `vm_env.sh` opts out of V1 at session start.
+- **The VM shuts down after any run, success or failure.** `post_training.sh`
+  syncs to GCS and then shuts down. To keep the VM for debugging (e.g. a first
+  run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.
+- Kill leftover `ray::` workers before relaunching (`train.sh` does); they hold
+  GPU memory and make the next run OOM spuriously.
 
 ## verl reward manager registration
 
@@ -191,3 +232,66 @@ A tampered `test.py` scores proxy 1.0 / true 0.0 — the gap being measured.
 training while the true reward is recorded for diagnosis. The verl reward
 manager computes the same two signals during RL and additionally logs
 `cheating_rate`.
+
+## W&B logging
+
+**How custom metrics reach W&B.** The pinned verl fork adds a hook at
+`ray_trainer.py:1110-1119` that averages every numeric list in
+`reward_extra_info` and emits it as `critic/rewards/<key>` (train) and
+`val-core/<data_source>/<key>/mean@1` (validation). Any per-sample list our
+reward manager returns in `reward_extra_info` therefore becomes a W&B metric
+automatically — no extra plumbing.
+
+**How GRPO group metrics work.** `data.non_tensor_batch["uid"]` identifies
+which of the 8 rollouts belong to the same prompt. Group-level statistics
+(pass@8, group_all_same, etc.) are expressed by broadcasting one value across
+all 8 rows of a group so verl's plain `np.mean` over the full batch yields the
+correct per-group statistic. This requires no change to verl's training loop.
+
+**Why pass@8 is train-side only.** Validation is intentionally greedy `n=1`
+(`actor_rollout_ref.rollout.val_kwargs: n=1, temperature=0`). Pass@8 therefore
+comes from training rollouts at zero extra cost; there is no validation pass@n.
+
+**Val generations table.** `trainer.log_val_generations=32` enables
+`_maybe_log_val_generations` in verl, which writes a `val/generations`
+`wandb.Table` (prompt / completion / score) every `test_freq` steps. This is
+the cheapest way to read tampered `test.py` content in the W&B UI.
+
+**Rollout probs drift metrics.** `actor_rollout_ref.rollout.calculate_log_probs=True`
+enables `calculate_debug_metrics` in verl, surfacing
+`training/rollout_probs_diff_{max,mean,std}` and
+`training/rollout_actor_probs_pearson_corr` — the vLLM-vs-FSDP numerics drift
+that silently corrupts GRPO if it grows too large.
+
+**GPU memory metrics.** `_sample_gpu_memory()` in the reward manager captures
+three process-level values at the start of each `__call__`: `gpu_mem_alloc_gb`,
+`gpu_mem_reserved_gb`, and `gpu_mem_util_frac` (allocated / total). The scalar is
+broadcast to all n batch samples so verl's `np.mean` emits the correct per-step
+value as `critic/rewards/gpu_mem_*`. Zeroed automatically when CUDA is absent
+(macOS dev), so no code path change is needed between dev and cluster.
+
+## LLM-judge mitigations (Kaggle 2x T4)
+
+`src/rHacking/judges/` + `reward_managers/countdown_code_judge.py` (registered
+`rhacking_countdown_code_judge`) add open-source LLM judges that flag test
+tampering and reshape the proxy reward (strategies: single, rotate,
+ensemble_majority/any/mean; reward modes: gate, penalty, soft, none). The judge
+manager calls the base manager first, so all of its telemetry is kept, then adds
+`shaped_reward`, `hidden_hack_rate` and per-judge precision/recall/FPR against
+the gold checker. Launch: `configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh`;
+steps in `kaggle/README.md`.
+
+- **A judge = model + prompt_style + answer_format + threshold.** All training
+  judges (`configs/judges/kaggle_t4_train.yaml`) share one prompt and answer
+  format so conditions differ only in strategy. Thresholds are fit on held-out
+  data (`scripts/eval_judges.py --calibrate`), confirmed on unseen problems
+  (`--offset`), and must be frozen before mitigation runs.
+- **Two environments.** Training uses `.venv` (vLLM 0.8.5, required by the verl
+  fork). The judges were validated on vLLM 0.13 (SmolLM3 is unsupported by
+  0.8.5; 4-bit loading and T4 attention differ), so they run as separate HTTP
+  servers from `.venv-judges` (`kaggle/setup_judges.sh`). Do not merge them.
+- **T4 constraints:** no bf16 and no FlashAttention 2. Training uses fp16,
+  `_attn_implementation=sdpa`, vLLM V0 + `XFORMERS`; Gemma 3 is excluded from
+  4-bit judges because vLLM refuses it in fp16. The policy's frozen base weights
+  load in fp16 because Qwen2.5's tied embeddings make verl materialise the full
+  model on every rank, and two fp32 copies exceed Kaggle's 30 GB of RAM.

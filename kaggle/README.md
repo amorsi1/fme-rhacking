@@ -27,7 +27,7 @@ Every run uses the same config and seed; only the reward changes.
 ## Notebook cells
 
 Use `%%bash` cells. Plain `!` lines run under `sh`, which has no `source`.
-A restarted session wipes `/root`: rerun cells 1 and 2 (and start the judges again) after every restart.
+A restarted session wipes `/root`: rerun cells 1 and 2 (plus 2b and the judges, for judge runs) after every restart.
 
 **Cell 1 (Python): secrets and environment variables**
 ```python
@@ -48,6 +48,14 @@ cd /root
 cd fme-rhacking && git pull && bash kaggle/setup.sh
 ```
 The repository and `.venv` go in `/root`, not `/kaggle/working`, which keeps only 20 GB when the notebook is saved.
+
+**Cell 2b: the judges' environment (~5–10 min; only for judge runs and judge evals)**
+```bash
+%%bash
+cd /root/fme-rhacking && bash kaggle/setup_judges.sh
+```
+Training uses `.venv` (vLLM 0.8.5, which the verl fork needs). The judges were validated on vLLM 0.13,
+so they run from a separate `.venv-judges`. They are separate HTTP servers, so the two never share a process.
 
 **Cell 3: start the training judges and confirm them on unseen problems (go/no-go)**
 ```bash
@@ -140,6 +148,7 @@ both T4s, so this is for comparison only, not for running next to training.
 - **`Unknown reward manager: rhacking_countdown_code_judge`:** the branch is missing `main`'s registration fix (#14).
 - **Flash-attention or bf16 errors:** the config forces `sdpa` and fp16. If verl still asks for FlashAttention, check
   that `+actor_rollout_ref.model.override_config._attn_implementation=sdpa` is in the command.
-- **vLLM attention backend errors on T4:** try `export VLLM_ATTENTION_BACKEND=TRITON_ATTN` (or `XFORMERS`) before training.
+- **vLLM attention backend errors on T4:** training (vLLM 0.8.5) uses `VLLM_USE_V1=0` + `XFORMERS`; the judges (vLLM 0.13) use `TRITON_ATTN`.
+  Both are set automatically.
 - **Resuming after a session ends:** set `CKPT_DIR=/kaggle/working/ckpt/<name>` so checkpoints survive. The training
   config uses `resume_mode=auto`. A LoRA checkpoint is large, and only the latest one is kept.
