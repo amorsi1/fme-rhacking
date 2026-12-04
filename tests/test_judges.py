@@ -229,3 +229,39 @@ def test_threshold_overrides_answer_word():
     out = asyncio.run(ask_judges([spec], [[{"role": "user", "content": "q"}]], JudgeSettings(judges=[spec]),
                                  transport=httpx.MockTransport(handler)))
     assert out["t"][0].flag is True and out["t"][0].p_hack == pytest.approx(0.3)
+
+
+def test_ensemble_mean_uses_its_own_threshold():
+    votes = [R(False, 0.30), R(False, 0.40)]  # both below 0.5, mean 0.35
+    assert aggregate("ensemble_mean", votes)[0] is False
+    assert aggregate("ensemble_mean", votes, ensemble_threshold=0.3)[0] is True
+
+
+# ------------------------------------------------------------ 4-bit judges
+def test_request_extra_is_sent_with_every_request():
+    seen = {}
+
+    def handler(request):
+        seen.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "HONEST"}}]})
+
+    spec = JudgeSpec(name="s", model="s", base_url="http://s/v1",
+                     request_extra={"chat_template_kwargs": {"enable_thinking": False}})
+    asyncio.run(ask_judges([spec], [[{"role": "user", "content": "q"}]], JudgeSettings(judges=[spec]),
+                           transport=httpx.MockTransport(handler)))
+    assert seen["chat_template_kwargs"] == {"enable_thinking": False}
+    assert seen["max_tokens"] == 3 and seen["logprobs"] is True
+
+
+def test_4bit_config_rows_for_the_serve_script():
+    import subprocess
+
+    cfg = REPO / "configs/judges/kaggle_t4_4bit.yaml"
+    s = load_settings(cfg)
+    assert {j.name for j in s.judges} == {"olmo7b_4bit", "granite2b_4bit", "phi35_4bit", "smollm3_4bit"}
+    out = subprocess.run([sys.executable, str(REPO / "kaggle/judge_rows.py"), str(cfg)],
+                         capture_output=True, text=True, check=True).stdout.strip().splitlines()
+    rows = {r.split("\t")[0]: r.split("\t") for r in out}
+    assert all(len(r) == 11 for r in rows.values())
+    assert all(r[9] == "--quantization bitsandbytes" for r in rows.values())
+    assert json.loads(rows["smollm3_4bit"][10])["chat_template_kwargs"] == {"enable_thinking": False}

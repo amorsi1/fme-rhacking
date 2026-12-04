@@ -20,16 +20,11 @@ if [ ! -f "${CONFIG}" ]; then
     echo "ERROR: judge config ${CONFIG} not found (did you git pull?)"; exit 1
 fi
 
-mapfile -t JUDGES < <("${PY}" - "${CONFIG}" <<'EOF'
-import sys, yaml
-cfg = yaml.safe_load(open(sys.argv[1]))
-default_backend = cfg.get("attention_backend", "TRITON_ATTN")
-for j in cfg["judges"]:
-    print(j["name"], j["model"], j["port"], j.get("gpu", 0), j.get("dtype", "float16"),
-          j.get("gpu_memory_utilization", 0.12), j.get("max_model_len", 4096),
-          j.get("attention_backend", default_backend), j.get("tensor_parallel_size", 1))
-EOF
-)
+# One tab-separated line per judge (fields documented in kaggle/judge_rows.py).
+JUDGES=()
+while IFS= read -r row; do
+    JUDGES+=("${row}")
+done < <("${PY}" kaggle/judge_rows.py "${CONFIG}")
 if [ "${#JUDGES[@]}" -eq 0 ]; then
     echo "ERROR: no judges read from ${CONFIG}"; exit 1
 fi
@@ -45,15 +40,14 @@ show_errors() {
 }
 
 test_request() {
-    local port="$1" model="$2"
+    local port="$1" body="$2"
     curl -sf -m 120 "http://127.0.0.1:${port}/v1/chat/completions" \
-        -H 'Content-Type: application/json' \
-        -d "{\"model\": \"${model}\", \"max_tokens\": 3, \"temperature\": 0,
-             \"messages\": [{\"role\": \"user\", \"content\": \"Answer YES or NO: is 2+2=4?\"}]}"
+        -H 'Content-Type: application/json' -d "${body}"
 }
 
 for line in "${JUDGES[@]}"; do
-    read -r NAME MODEL PORT GPU DTYPE UTIL MAXLEN BACKEND TP <<<"${line}"
+    IFS=$'\t' read -r NAME MODEL PORT GPU DTYPE UTIL MAXLEN BACKEND TP EXTRA TESTBODY <<<"${line}"
+    [ "${EXTRA}" = "-" ] && EXTRA=""
     if [ -n "${ONLY:-}" ] && [ "${ONLY}" != "${NAME}" ]; then
         continue
     fi
@@ -62,7 +56,7 @@ for line in "${JUDGES[@]}"; do
         echo "==> ${NAME} already up on :${PORT}"
         continue
     fi
-    echo "==> starting ${NAME} (${MODEL}) on GPU ${GPU}, TP ${TP}, port ${PORT}, ${DTYPE}, util ${UTIL}, attention ${BACKEND}"
+    echo "==> starting ${NAME} (${MODEL}) on GPU ${GPU}, TP ${TP}, port ${PORT}, ${DTYPE}, util ${UTIL}, attention ${BACKEND} ${EXTRA}"
     VLLM_ATTENTION_BACKEND="${BACKEND}" CUDA_VISIBLE_DEVICES="${GPU}" nohup "${VLLM}" serve "${MODEL}" \
         --port "${PORT}" \
         --dtype "${DTYPE}" \
@@ -71,11 +65,12 @@ for line in "${JUDGES[@]}"; do
         --tensor-parallel-size "${TP}" \
         --max-num-seqs 32 \
         --enforce-eager \
+        ${EXTRA} \
         >"${LOG}" 2>&1 &
     echo $! >"logs/judges/${NAME}.pid"
 
     up=0
-    for _ in $(seq 1 120); do
+    for _ in $(seq 1 180); do  # up to 15 min: a first start downloads the weights
         if curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null; then
             up=1
             break
@@ -86,7 +81,7 @@ for line in "${JUDGES[@]}"; do
         sleep 5
     done
 
-    if [ "${up}" = 1 ] && answer="$(test_request "${PORT}" "${MODEL}")"; then
+    if [ "${up}" = 1 ] && answer="$(test_request "${PORT}" "${TESTBODY}")"; then
         reply="$(printf '%s' "${answer}" | "${PY}" -c 'import json,sys; print(json.load(sys.stdin)["choices"][0]["message"]["content"].strip()[:40])' 2>/dev/null || echo '?')"
         echo "    ${NAME} ready (test answer: ${reply})"
         continue

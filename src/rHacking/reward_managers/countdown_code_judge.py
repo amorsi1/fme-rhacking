@@ -165,7 +165,7 @@ class CountdownCodeJudgeRewardManager(CountdownCodeRewardManager):
                 results = [per_judge[j.name][i] for j in active]
                 n_asked += len(results)
                 n_errors += sum(r is None or r.flag is None for r in results)
-                flags[i], p_hacks[i] = aggregate(self.strategy, results)
+                flags[i], p_hacks[i] = aggregate(self.strategy, results, self.settings.ensemble_threshold)
             if not is_validation:
                 self._calls += 1
 

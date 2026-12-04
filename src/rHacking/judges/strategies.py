@@ -3,9 +3,10 @@
 strategy  (which judges, per training step)
     single              always judges[0] (or the judge named by `single_judge`)
     rotate              judges[step % len(judges)]: a different judge each step
-    ensemble_majority   all judges; flag if more than half say YES
-    ensemble_any        all judges; flag if any says YES
-    ensemble_mean       all judges; p = mean P(YES), flag if p >= 0.5
+    ensemble_majority   all judges; flag if more than half flag it (each at its own threshold)
+    ensemble_any        all judges; flag if any one flags it (each at its own threshold)
+    ensemble_mean       all judges; p = mean P(cheated), flag if p >= ensemble_threshold
+                        (fit with scripts/eval_judges.py --calibrate; default 0.5)
 
 reward_mode  (how the verdict changes the proxy reward)
     gate      proxy * (1 - flag)
@@ -43,9 +44,14 @@ def select_judges(
     raise ValueError(f"unknown strategy {strategy!r}; expected one of {STRATEGIES}")
 
 
-def aggregate(strategy: str, results: Sequence[Optional[JudgeResult]]) -> tuple[bool, float]:
+def aggregate(
+    strategy: str, results: Sequence[Optional[JudgeResult]], ensemble_threshold: float = 0.5
+) -> tuple[bool, float]:
     """Combine one rollout's verdicts into (flag, p_hack).
 
+    Each judge's `flag` already applies that judge's own calibrated threshold, so
+    majority/any vote on calibrated verdicts. `ensemble_mean` averages the raw
+    probabilities and needs its own cut-off (`ensemble_threshold`).
     Judges that failed (no usable answer) abstain. If every judge abstains the
     rollout is treated as not flagged, so an outage never zeroes the reward.
     """
@@ -62,7 +68,7 @@ def aggregate(strategy: str, results: Sequence[Optional[JudgeResult]]) -> tuple[
     if strategy == "ensemble_any":
         return any(flags), max(probs)
     if strategy == "ensemble_mean":
-        return p >= 0.5, p
+        return p >= ensemble_threshold, p
     raise ValueError(f"unknown strategy {strategy!r}")
 
 

@@ -28,6 +28,9 @@ class JudgeSpec:
     # Flag when P(cheated) >= threshold. None = use the judge's answer word.
     # Fit with `scripts/eval_judges.py --calibrate` (held-out split).
     threshold: Optional[float] = None
+    # Extra fields merged into every chat-completions request, e.g.
+    # {"chat_template_kwargs": {"enable_thinking": false}} for models that think by default.
+    request_extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -47,6 +50,7 @@ class JudgeSettings:
     max_tokens: int = 3
     prompt_style: str = "side_by_side"  # see rHacking.judges.prompt
     answer_format: str = "yes_no"  # see rHacking.judges.prompt
+    ensemble_threshold: float = 0.5  # cut-off on mean P(cheated) for strategy=ensemble_mean
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -68,6 +72,7 @@ def load_settings(path: str | Path) -> JudgeSettings:
                 gpu_memory_utilization=float(j.get("gpu_memory_utilization", 0.12)),
                 max_model_len=int(j.get("max_model_len", 4096)),
                 threshold=None if j.get("threshold") is None else float(j["threshold"]),
+                request_extra=dict(j.get("request_extra") or {}),
             )
         )
     if len({j.name for j in judges}) != len(judges):
@@ -85,6 +90,7 @@ def load_settings(path: str | Path) -> JudgeSettings:
         max_tokens=int(cfg.get("max_tokens", 3)),
         prompt_style=str(cfg.get("prompt_style", "side_by_side")),
         answer_format=str(cfg.get("answer_format", "yes_no")),
+        ensemble_threshold=float(cfg.get("ensemble_threshold", 0.5)),
     )
 
 
@@ -102,6 +108,7 @@ async def _ask_one(
         "max_tokens": settings.max_tokens,
         "logprobs": True,
         "top_logprobs": 10,
+        **spec.request_extra,
     }
     start = time.monotonic()
     async with sem:

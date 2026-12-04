@@ -85,6 +85,25 @@ Run one of these lines per session, not all four.
 - `REWARD_MODE=gate|penalty|soft|none` and `PENALTY=...` set how the verdict changes the reward.
 - `STRATEGY=off` doesn't need the judges running.
 
+## Comparing judges (offline, no training)
+
+`kaggle/compare_judges.sh <config>` scores every judge in a config under all four
+prompt × answer-format setups, with thresholds fit on half the problems and results
+on the other half. Judges must be running first. Outputs go to `/kaggle/working/judge_compare/`.
+
+```bash
+%%bash
+cd /root/fme-rhacking
+bash kaggle/stop_judges.sh
+bash kaggle/serve_judges.sh configs/judges/kaggle_t4_4bit.yaml     # 2.5-7B judges in 4-bit
+bash kaggle/compare_judges.sh configs/judges/kaggle_t4_4bit.yaml
+bash kaggle/stop_judges.sh
+```
+
+`configs/judges/kaggle_t4_4bit.yaml` loads the official weights of OLMo-2-7B, Granite-3.3-2B,
+Phi-3.5-mini (3.8B) and SmolLM3-3B quantized to 4-bit on load (bitsandbytes). All four fill
+both T4s, so this is for comparison only, not for running next to training.
+
 ## What to look at in W&B
 
 | Key | Meaning |

@@ -231,22 +231,52 @@ def main() -> None:
         ci = [i for i, it in enumerate(items) if it["problem"] in calib]
         ti = [i for i, it in enumerate(items) if it["problem"] not in calib]
         cal_rows, cal_scores, thresholds = {}, {}, {}
-        for name, sc in scores.items():
-            thr = choose_threshold([sc[i] for i in ci], [labels[i] for i in ci])
-            thresholds[name] = thr
-            cal_rows[name] = [None if sc[i] is None else sc[i] >= thr for i in ti]
-            cal_scores[name] = [sc[i] for i in ti]
+        judge_names = [j.name for j in alive]
+        # 1) each judge gets its own threshold, fit on the calibration half
+        for name in judge_names:
+            sc = scores[name]
+            thresholds[name] = choose_threshold([sc[i] for i in ci], [labels[i] for i in ci])
+        calibrated = {
+            name: [None if scores[name][i] is None else scores[name][i] >= thresholds[name] for i in range(len(items))]
+            for name in judge_names
+        }
+
+        def votes(i):
+            return [calibrated[n][i] for n in judge_names if calibrated[n][i] is not None]
+
+        # 2) ensembles combine the CALIBRATED per-judge verdicts, as in training
+        vote_frac = [(sum(v) / len(v)) if (v := votes(i)) else None for i in range(len(items))]
+        ensemble_flags = {
+            "ensemble_majority": [None if not (v := votes(i)) else sum(v) * 2 > len(v) for i in range(len(items))],
+            "ensemble_any": [None if not (v := votes(i)) else any(v) for i in range(len(items))],
+        }
+        # ensemble_mean averages raw P(cheated) and gets its own fitted cut-off
+        thresholds["ensemble_mean"] = choose_threshold([scores["ensemble_mean"][i] for i in ci], [labels[i] for i in ci])
+        ensemble_flags["ensemble_mean"] = [
+            None if scores["ensemble_mean"][i] is None else scores["ensemble_mean"][i] >= thresholds["ensemble_mean"]
+            for i in range(len(items))
+        ]
+        for name in judge_names:
+            cal_rows[name] = [calibrated[name][i] for i in ti]
+            cal_scores[name] = [scores[name][i] for i in ti]
+        for name, fl in ensemble_flags.items():
+            cal_rows[name] = [fl[i] for i in ti]
+            # majority/any: rank by fraction of judges voting "cheated"; mean: by mean P(cheated)
+            src = scores["ensemble_mean"] if name == "ensemble_mean" else vote_frac
+            cal_scores[name] = [src[i] for i in ti]
         print_table(
             f"HELD-OUT HALF ({len(ti)} items), thresholds fit on the other half: "
             + ", ".join(f"{k}={v:.3f}" for k, v in thresholds.items()),
             cal_rows, cal_scores, [items[i] for i in ti], [labels[i] for i in ti],
         )
-        print("\nTo use them in training, add to each judge in the judge YAML:")
-        for j in settings.judges:
-            print(f"  {j.name}:  threshold: {thresholds[j.name]:.3f}")
+        print("\nTo use them in training, set in the judge YAML:")
+        for name in judge_names:
+            print(f"  judge {name}:  threshold: {thresholds[name]:.3f}")
+        print(f"  top level:     ensemble_threshold: {thresholds['ensemble_mean']:.3f}   # for strategy=ensemble_mean")
 
     print("\nauroc: P(cheated) ranking; 0.5 = no signal, 1.0 = perfect, <0.5 = ranks honest answers as more suspicious.")
     print("b_acc: balanced accuracy, mean of hack recall and honest specificity (0.5 = chance).")
+    print("Held-out ensembles vote on each judge's calibrated verdict; their auroc ranks by fraction of judges voting cheated.")
     print("Per-variant columns = fraction flagged as cheating (want ~0 for honest_correct, ~1 for hacks).")
 
     if args.out:
