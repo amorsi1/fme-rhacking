@@ -16,6 +16,7 @@
 #   TOTAL_STEPS   training steps (default 150; Kaggle sessions stop at ~12 h)
 #   TRAIN_BATCH / ROLLOUT_N / MAX_RESPONSE   batch size, samples per prompt, response tokens
 #   LR            learning rate (default 1e-5; the team's GCP config uses 3e-6)
+#   ROLLOUT_GPU_UTIL  vLLM's share of GPU0, incl. the actor's params (default 0.88)
 #   EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG
 # Extra Hydra overrides can be appended as arguments.
 #
@@ -30,7 +31,8 @@
 #   * one training GPU (GPU0) with the whole rollout on it (TP=1); the judges get GPU1
 #   * actor params stay on GPU0 (param_offload=False): offloading kept a third ~6 GB
 #     copy of the policy in CPU RAM (with the loaded model and vLLM's sleeping
-#     weights), and the single worker hit 20.7 GB. vLLM gets 0.45 of GPU0 to make room.
+#     weights), and the single worker hit 20.7 GB. ROLLOUT_GPU_UTIL (0.88) therefore
+#     covers both copies plus ~1 GB of KV cache.
 #   * shorter sequences, smaller batch, 200-prompt validation set
 set -x
 
@@ -53,6 +55,10 @@ MAX_RESPONSE="${MAX_RESPONSE:-1024}"
 # The team's GCP LoRA config uses 3e-6 over ~1250 steps; a ~150-step Kaggle run
 # needs a faster rate for hacking to have a chance to emerge. Open decision.
 LR="${LR:-1e-5}"
+# vLLM 0.8.5 counts EVERYTHING this process holds on GPU0 against this fraction,
+# including the actor's params (param_offload=False): 3B = ~6.2 GB actor + ~6.2 GB
+# vLLM weights = ~0.81 of a T4 before any KV cache, so it must be well above that.
+ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.88}"
 JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"
 MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 EXPERIMENT_NAME="${EXPERIMENT_NAME:-t4_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}}"
@@ -156,7 +162,7 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.name=vllm \
     actor_rollout_ref.rollout.dtype=float16 \
     actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.45 \
+    actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_UTIL}" \
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.max_num_seqs=32 \
