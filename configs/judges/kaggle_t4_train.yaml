@@ -22,7 +22,8 @@
 # Then refit on real baseline rollouts and FREEZE them before the mitigation runs.
 #
 # Official weights, quantized to 4-bit on load (bitsandbytes). None are gated.
-# GPU budget: GPU0 = phi (0.33), GPU1 = smollm3 + granite (0.42).
+# GPU budget: all three judges on GPU1 (0.75 = ~11.3 GB); GPU0 is the policy's alone.
+# Two training workers (one per GPU) plus the judges exceeded Kaggle's 30 GB of RAM.
 
 attention_backend: TRITON_ATTN
 prompt_style: side_by_side
@@ -50,7 +51,7 @@ judges:
   - name: phi
     model: microsoft/Phi-3.5-mini-instruct       # 3.8B
     port: 8032
-    gpu: 0
+    gpu: 1
     dtype: float16
     quantization: bitsandbytes
     gpu_memory_utilization: 0.33

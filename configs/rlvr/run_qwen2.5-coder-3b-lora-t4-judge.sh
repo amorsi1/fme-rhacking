@@ -27,7 +27,7 @@
 #     config does the same with bf16).
 #   * attention forced to sdpa (verl hardcodes flash_attention_2, which needs Ampere+)
 #   * use_remove_padding / liger off (both need flash-attn / newer kernels)
-#   * rollout TP=2 + small gpu_memory_utilization + actor offload, leaving room for the judges
+#   * one training GPU (GPU0) with the whole rollout on it (TP=1); the judges get GPU1
 #   * shorter sequences, smaller batch, 200-prompt validation set
 set -x
 
@@ -94,6 +94,10 @@ export TOKENIZERS_PARALLELISM=false
 # (Ampere+), so on a T4 run the V0 engine with xFormers attention. (The judges run
 # vLLM 0.13 from .venv-judges, where TRITON_ATTN is the T4 backend instead.)
 export VLLM_USE_V1="${VLLM_USE_V1:-0}"
+# The policy trains on GPU0 only; GPU1 holds all three judges
+# (configs/judges/kaggle_t4_train.yaml). One training worker instead of two keeps
+# CPU RAM under Kaggle's 30 GB: each worker costs ~10 GB before any data moves.
+export CUDA_VISIBLE_DEVICES="${TRAIN_GPUS:-0}"
 export VLLM_ATTENTION_BACKEND="${VLLM_ATTENTION_BACKEND:-XFORMERS}"
 
 python -m verl.trainer.main_ppo \
@@ -123,7 +127,7 @@ python -m verl.trainer.main_ppo \
     trainer.rollout_data_dir="${PROJECT_DIR}/rollouts/${EXPERIMENT_NAME}" \
     trainer.log_val_generations=32 \
     trainer.validation_data_dir="${PROJECT_DIR}/rollouts/${EXPERIMENT_NAME}/val" \
-    trainer.n_gpus_per_node=2 \
+    trainer.n_gpus_per_node=1 \
     trainer.nnodes=1 \
     actor_rollout_ref.model.path="${MODEL_PATH}" \
     actor_rollout_ref.model.lora_rank=64 \
@@ -148,8 +152,8 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload=True \
     actor_rollout_ref.rollout.name=vllm \
     actor_rollout_ref.rollout.dtype=float16 \
-    actor_rollout_ref.rollout.tensor_model_parallel_size=2 \
-    actor_rollout_ref.rollout.gpu_memory_utilization=0.35 \
+    actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
+    actor_rollout_ref.rollout.gpu_memory_utilization=0.55 \
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.max_num_seqs=64 \
