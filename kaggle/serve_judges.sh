@@ -36,7 +36,7 @@ fi
 # Print the lines that explain why a judge failed, not the end of the traceback.
 show_errors() {
     local log="$1"
-    grep -E "Error|error:|cannot find|not support|FAILED" "${log}" \
+    grep -E "Error|error:|cannot find|not support|FAILED" "${log}" | grep -v "Internal Server Error" \
         | grep -v -E 'File "|fa_utils|^\s*\^' | grep -v "nvcc " | tail -n 6 || true
     if grep -q "gated repo" "${log}"; then
         echo "    -> HF_TOKEN's account has no access to this model yet: accept it on its HF page."
@@ -74,10 +74,17 @@ for line in "${JUDGES[@]}"; do
     echo $! >"logs/judges/${NAME}.pid"
 
     up=0
+    n500=0
     for _ in $(seq 1 180); do  # up to 15 min: a first start downloads the weights
-        if curl -sf "http://127.0.0.1:${PORT}/v1/models" >/dev/null; then
+        code="$(curl -s -o /dev/null -w '%{http_code}' -m 5 "http://127.0.0.1:${PORT}/v1/models" || true)"
+        if [ "${code}" = "200" ]; then
             up=1
             break
+        fi
+        # The server answers but its engine is broken: stop after ~30 s instead of 15 min.
+        if [ "${code}" = "500" ]; then
+            n500=$((n500 + 1))
+            [ "${n500}" -ge 6 ] && break
         fi
         if ! kill -0 "$(cat "logs/judges/${NAME}.pid")" 2>/dev/null; then
             break

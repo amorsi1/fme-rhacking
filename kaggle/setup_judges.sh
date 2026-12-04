@@ -17,9 +17,10 @@ fi
 if [ ! -x .venv-judges/bin/python ]; then
     uv venv .venv-judges --python 3.12
 fi
-# vllm 0.13 brings torch 2.9 and numba 0.61, which itself caps numpy below 2.3
-# (no override here, so pip-style resolution keeps that cap).
-uv pip install --python .venv-judges/bin/python \
+# Pinned to the exact environment the judges were validated in
+# (kaggle/judges-constraints.txt): an unpinned install pulls newer web/logging
+# dependencies that break vLLM 0.13's API server (HTTP 500 on every request).
+uv pip install --python .venv-judges/bin/python --constraints kaggle/judges-constraints.txt \
     "vllm==0.13.0" "bitsandbytes==0.50.2" "numpy>=2.0,<2.3" pyyaml
 
 bash kaggle/fix_libcuda.sh
