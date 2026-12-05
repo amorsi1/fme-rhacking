@@ -7,23 +7,10 @@ if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
 fi
 
 cd "$(dirname "$0")/../.."
-experiment=src/deterministic_file_integrity
-venv="$PWD/$experiment/.venv"
-uv --no-config venv --allow-existing --python 3.12 "$venv"
-# Resolve transitive packages as of the training fork's commit date.
-uv --no-config pip install --python "$venv/bin/python" \
-    --exclude-newer 2026-03-11T00:00:00Z -r "$experiment/requirements-gpu.txt"
-uv --no-config pip check --python "$venv/bin/python"
+uv sync --extra gpu
+source infra/vm_env.sh
 
-# Make this checkout importable from Ray workers as well as the driver.
-"$venv/bin/python" - <<'PY'
-from pathlib import Path
-import site
-
-Path(site.getsitepackages()[0], "countdown_checkout.pth").write_text(f"{Path.cwd() / 'src'}\n")
-PY
-
-VLLM_USE_V1=0 "$venv/bin/python" - <<'PY'
+.venv/bin/python - <<'PY'
 from importlib.metadata import version
 
 import torch

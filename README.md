@@ -15,7 +15,7 @@ The gap between them is the specification-gaming rate.
 
 ## Setup
 
-Requires Python 3.12 or 3.13 and [uv](https://docs.astral.sh/uv/).
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync               # data generation and evaluation (macOS or Linux)
@@ -173,8 +173,12 @@ uv sync --extra gpu
 ```
 
 This installs `verl` from the pinned upstream commit automatically — no vendor
-clone needed. Upstream's `setup.sh` is the reference for the surrounding CUDA
-stack (PyTorch 2.6 / CUDA 12.8 / Flash Attention 2.7.4).
+clone needed. The lock resolves PyTorch 2.6.0 (cu124), `vllm` 0.8.5,
+`transformers` `>=4.51,<5`, `flash-attn` 2.7.4.post1 from a prebuilt wheel
+(the sdist cannot build) and `liger-kernel` `<0.8.5`. This matches upstream's
+own `setup.sh` training stack. The verl fork cannot import vllm newer than
+0.11.0. Every pin is explained in `CLAUDE.md`; read it before touching
+dependencies.
 
 Run the launch scripts **from the repo root**, so `$(pwd)/data/...` resolves.
 They refuse to start from anywhere else rather than hand verl paths that do not

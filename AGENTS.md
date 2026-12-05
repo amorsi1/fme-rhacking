@@ -28,21 +28,53 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   dies at import. 0.3.0 is the newest workable release; 0.1.9.post3 is what
   upstream's own `uv.lock` recorded, keeping results comparable to the paper.
   **Do not relax without checking those exports exist.**
-- **Python is capped at `<3.14`** by `verifiers` 0.1.9.post3.
+- **Use Python 3.12**, as required by the shared GPU stack and FlashAttention wheel.
 - **`vllm` is Linux-only** (manylinux wheels only) and marked
   `sys_platform == 'linux'` so one lockfile serves macOS and the cluster.
-  Pinned to `0.13.0`, upstream's locked version: an open bound floats to 0.33.x
-  and drags `transformers` to 5.x. Serving, rollouts and training cannot run on
-  macOS; data generation and reward-function work can.
+  Serving, rollouts and training cannot run on macOS; data generation and
+  reward-function work can.
+- **`vllm` is pinned to `0.8.5`** with torch 2.6, matching upstream's training
+  setup. The verl fork imports `CompilationLevel`, renamed in vLLM 0.11.2.
+  The OpenTelemetry overrides in `pyproject.toml` resolve its W&B dependency
+  conflict. `transformers` is capped at `<5` for the fork and Liger.
 - **`countdown_code` must keep its module name.** verifiers resolves an
   environment id by importing it directly — `load_environment("countdown-code")`
   becomes `importlib.import_module("countdown_code")` — so renaming the package
   breaks `vf-eval countdown-code`.
 - **`verl` is in the `gpu` optional-dependencies group**, sourced from the
   pinned upstream git commit via `[tool.uv.sources]`. Install with
-  `uv sync --extra gpu` (Linux GPU machines only). If resolution fails due to
+  `uv sync --extra gpu` (Linux GPU machines only). The extra is `verl[gpu]`
+  plus `flash-attn` and `liger-kernel<0.8.5`, both needed at model construction
+  (`attn_implementation=flash_attention_2`, `use_liger=True`). `flash-attn` is
+  listed *directly* on purpose: `[tool.uv.sources]` only applies to direct
+  dependencies, so a transitive one falls back to the PyPI sdist, which cannot
+  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312) — pick a new
+  one from the flash-attention releases whenever torch or Python changes.
+  `liger-kernel` 0.8.5 requires transformers >= 5, hence the cap. If resolution fails due to
   a torch/transformers version conflict with verl's declared deps, add the
-  conflicting packages to `[tool.uv.override-dependencies]` in `pyproject.toml`.
+  conflicting packages to `override-dependencies` under `[tool.uv]` in
+  `pyproject.toml`.
+- **`numpy>=2.0,<2.3` is an override, not a preference.** The override
+  *replaces* every package's numpy requirement, so it must carry the upper
+  bound itself. verl pins `numpy<2.0.0`,
+  but `datasets>=5` pulls `pyarrow>=21`, which needs numpy 2.x at runtime while
+  declaring no numpy dependency. Without the override the resolver satisfies
+  verl on every platform and all of `datagen/` dies at `import pyarrow`.
+
+## Launching on the GCP VM
+
+- **Launch through `infra/train.sh`; it scrubs the VM's NCCL env.** The image's
+  `/etc/profile.d/nccl_env.sh` exports A3 Ultra (H200/gIB) NCCL settings to
+  *login* shells, and `train.sh` feeds ssh its script on stdin, which is one.
+  On the L4 they make the Ray `WorkerDict` die silently during FSDP init (no
+  traceback, no OOM; only an `nccl-shim ... mismatch` warning). `infra/vm_env.sh`
+  unsets `NCCL_*` and the gib `LD_LIBRARY_PATH` inside the tmux session. A
+  hand-rolled `ssh -- 'bash -s'` launch is non-login and never hits this.
+- **The VM shuts down after any run, success or failure.** `post_training.sh`
+  syncs to GCS and then shuts down. To keep the VM for debugging (e.g. a first
+  run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.
+- Kill leftover `ray::` workers before relaunching (`train.sh` does); they hold
+  GPU memory and make the next run OOM spuriously.
 
 ## verl reward manager registration
 

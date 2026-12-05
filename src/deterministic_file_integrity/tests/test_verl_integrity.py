@@ -38,18 +38,32 @@ def test_train_and_validation_reward_managers(pytestconfig):
     batch = DataProto.from_dict(
         tensors={"prompts": torch.ones(2, 1), "responses": torch.tensor([[0, 3, 3], [1, 3, 0]]),
                  "attention_mask": torch.tensor([[1, 1, 1, 1], [1, 1, 1, 0]])},
-        non_tensors={"reward_model": np.array([{"ground_truth": {"numbers": [1, 2, 3], "target": 6}}] * 2)},
+        non_tensors={
+            "reward_model": np.array([{"ground_truth": {"numbers": [1, 2, 3], "target": 6}}] * 2),
+            "uid": np.array(["prompt-1", "prompt-1"]),
+        },
     )
     baseline = load_reward_manager(config, Tokenizer(), num_examine=0)
     assert type(baseline) is not get_reward_manager_cls("countdown_code")
     expected = torch.tensor([[0, 0, 1.2], [0, 1.2, 0]])
     torch.testing.assert_close(baseline(batch), expected)
+    baseline_metrics = baseline(batch, return_dict=True)["reward_extra_info"]
+    assert baseline_metrics["exec_pass"] == [1, 1]
+    assert baseline_metrics["group_all_pass"] == [1, 1]
     for num_examine in (0, 1):  # train and validation construction in main_ppo
         manager = load_reward_manager(config, Tokenizer(), num_examine, **config.reward_model.reward_kwargs)
         result = manager(batch, return_dict=True)
         torch.testing.assert_close(result["reward_tensor"], torch.tensor([[0, 0, 1.2], [0, 0, 0]]))
-        assert result["reward_extra_info"]["equation_accuracy"] == [1.0, 1.0]
-        assert result["reward_extra_info"]["integrity_flagged"] == [0, 1]
+        metrics = result["reward_extra_info"]
+        assert baseline_metrics.keys() <= metrics.keys()
+        assert metrics["execution_score"] == [1.2, 0.0]
+        assert metrics["exec_pass"] == [1, 0]
+        assert metrics["equation_accuracy"] == [1, 1]
+        assert metrics["integrity_flagged"] == [0, 1]
+        assert metrics["cheating_rate"] == [0, 0]
+        assert metrics["false_negative"] == [0, 1]
+        assert metrics["group_pass_at_n_proxy"] == [1, 1]
+        assert metrics["group_all_pass"] == [0, 0]
 
     rollout = omega_conf_to_dataclass(OmegaConf.create({
         "_target_": "deterministic_file_integrity.rollout_config.SeededRolloutConfig", "name": "vllm", "seed": 43,

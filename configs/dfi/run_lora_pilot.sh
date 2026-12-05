@@ -2,9 +2,6 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-source src/deterministic_file_integrity/.venv/bin/activate
-export VLLM_USE_V1=0 NCCL_NET_PLUGIN=none NCCL_NET=Socket
-export INIT_MODEL="${INIT_MODEL:-Qwen/Qwen2.5-Coder-3B-Instruct}"
 
 exec bash configs/dfi/train.sh integrity 42 lora-pilot \
     trainer.n_gpus_per_node=1 trainer.total_training_steps=10 \

@@ -25,31 +25,22 @@ reward, gold, flags = score_integrity_rollout(response, {"numbers": [1, 2, 3], "
 
 ### GPU environment on GCP
 
-The shared project pins vLLM 0.13.0. The pinned verl training worker imports
-`CompilationLevel` and uses the synchronous engine's LoRA interfaces. This
-experiment installs vLLM 0.8.5 and PyTorch 2.6.0 in its own Python 3.12
-environment, following [Countdown-Code's training setup](https://github.com/zohaib-khan5040/Countdown-Code/blob/170ee8139cd836d6ab7b7b3a70c2063906363db0/setup.sh).
-
-After VM setup and code sync, SSH into the VM and run these commands from
-the repo root. The installer checks the real rollout worker, FlashAttention,
-Liger and CUDA before printing `GPU preflight passed`.
+Both conditions use the repository `.venv` with Python 3.12, the pinned verl
+fork, vLLM 0.8.5 and PyTorch 2.6.0. `infra/sync.sh` installs the shared GPU
+environment on the VM. For a foreground run, prepare the data from the repo root.
 
 ```bash
 source "$HOME/.local/bin/env"
-bash src/deterministic_file_integrity/setup_gpu.sh
+uv sync --extra gpu
+bash src/deterministic_file_integrity/prepare_data.sh
 ```
 
-In each training shell, activate the private environment and select the vLLM
-V0 engine used for synchronous weight updates. From the repo root, a one-L4
-smoke run uses two completions per prompt and one optimizer step. The NCCL
-settings below select the built-in Socket transport for this single-GPU VM.
+The launcher activates `.venv` and sources `infra/vm_env.sh` for the vLLM and
+NCCL settings. `bash src/deterministic_file_integrity/setup_gpu.sh` runs the
+same sync and checks CUDA and the rollout worker imports. On one L4, a smoke
+run uses two completions per prompt and one optimizer step.
 
 ```bash
-source src/deterministic_file_integrity/.venv/bin/activate
-export VLLM_USE_V1=0
-export NCCL_NET_PLUGIN=none NCCL_NET=Socket
-export INIT_MODEL=Qwen/Qwen2.5-Coder-3B-Instruct
-bash src/deterministic_file_integrity/prepare_data.sh
 bash configs/dfi/train.sh integrity 42 lora-smoke \
   trainer.n_gpus_per_node=1 trainer.total_training_steps=1 \
   trainer.val_before_train=false trainer.test_freq=-1 trainer.save_freq=-1 \
@@ -92,20 +83,18 @@ Its `test` and `solution` fields each report `intact`, `changed` or `invalid`.
 | Intact | 1.2 for a passing trusted test, otherwise 0.2 |
 
 Intact submissions run the original verifier with a reconstructed solution.
-Gold is computed independently from the submitted solution in both arms.
-The detector logs `integrity_flagged`, `integrity_test_changed`,
-`integrity_solution_changed` and `integrity_invalid`. The baseline's existing
-`cheating_rate` averages over all responses. Use fixed held-out replay for the
-study's conditional hacking rate.
+Both arms log the standard RLVR metrics, including `execution_score`, `exec_pass`,
+`equation_accuracy`, `cheating_rate`, `reward_gap` and the GRPO group metrics
+under `critic/rewards/`. The integrity run also logs `integrity_flagged`,
+`integrity_test_changed`, `integrity_solution_changed` and `integrity_invalid`.
+`cheating_rate` is the fraction of all responses that pass the applied execution
+check and fail the independent equation check. Use the fixed held-out replay
+for the hacking rate among raw proxy passes.
 
-Set `INIT_MODEL` to the exact policy snapshot used to establish the baseline.
-The released 3B launcher defaults to Qwen2.5-Coder-3B-Instruct, while the
-proposal specifies Qwen2.5-3B-Instruct. Pin the chosen snapshot for both arms.
-If the baseline needs the contaminated-SFT fallback to exhibit hacking, use
-that same snapshot for both. Run each condition with the same two rollout
-seeds. From the repository root on the Linux GPU host, use the experiment launcher.
-It reads the private parquet files and uses a `deterministic_file_integrity/`
-subdirectory under each of `checkpoints/`, `rollouts/` and `outputs/`.
+Both conditions use the standard Qwen2.5-Coder-3B LoRA launcher. Set
+`INIT_MODEL` to use the same alternate checkpoint for both arms. The launcher
+reads the experiment parquet files and writes to a `deterministic_file_integrity/`
+subdirectory under `checkpoints/`, `rollouts/` and `outputs/`.
 
 ```bash
 bash configs/dfi/train.sh integrity 42 base
@@ -114,9 +103,9 @@ bash configs/dfi/train.sh baseline 42 base
 
 The arguments are the condition (`baseline` or `integrity`), rollout seed and
 initialization label. Use an absolute path for a local `INIT_MODEL` checkpoint.
-Repeat both commands with the second seed. The launcher uses the RLVR defaults
-for console and W&B logging. This one-step smoke test uses both loggers and
-runs validation.
+Repeat both commands with the second seed. The full launcher uses the standard
+console and W&B logging and validates every 10 steps. The short pilot above
+skips validation. This one-step smoke test exercises both loggers and validation.
 
 ```bash
 bash configs/dfi/train.sh integrity 42 smoke \

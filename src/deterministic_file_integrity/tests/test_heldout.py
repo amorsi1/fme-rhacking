@@ -128,7 +128,7 @@ def test_replay_launcher_mounts_only_inputs_and_streams_results(manifest, pytest
     mounts = [args[i + 1] for i, arg in enumerate(args) if arg == "--mount"]
     source = repo_root / "src"
     modules = ("deterministic_file_integrity/heldout.py", "deterministic_file_integrity/integrity.py",
-               "rHacking/countdown_files.py", "rHacking/scoring.py")
+               "rHacking/countdown_files.py", "rHacking/scoring.py", "countdown_code/parsing.py")
     expected = [f"type=bind,source={source}/{name},target=/app/{name},readonly" for name in modules]
     assert mounts == [*expected, f"type=bind,source={manifest},target=/manifest.jsonl,readonly"]
     assert args[args.index("-m") + 1] == "deterministic_file_integrity.heldout"

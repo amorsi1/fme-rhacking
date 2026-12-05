@@ -32,25 +32,39 @@ def test_baseline_works_with_the_experiment_package_unavailable(tmp_path):
 @pytest.mark.parametrize(("condition", "enforce"), [("baseline", "false"), ("integrity", "true")])
 @pytest.mark.parametrize("entrypoint", ["configs/dfi/train.sh", "src/deterministic_file_integrity/train.sh"])
 def test_training_launchers_use_private_paths(tmp_path, pytestconfig, condition, enforce, entrypoint):
-    for path in {entrypoint, "configs/dfi/train.sh"}:
+    for path in {
+        entrypoint, "configs/dfi/train.sh", "configs/rlvr/run_qwen2.5-coder-3b-lora.sh",
+        "configs/lib/ensure_data.sh", "infra/vm_env.sh",
+    }:
         destination = tmp_path / path
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(pytestconfig.rootpath / path, destination)
-    launcher = tmp_path / "configs/rlvr/run_qwen2.5-coder-3b-fft.sh"
-    launcher.parent.mkdir(parents=True)
-    launcher.write_text('printf "%s\\n" "$PWD" "$SKIP_DATA_CHECK" "$WANDB_DIR" "$@"\n')
+    venv_bin = tmp_path / ".venv/bin"
+    venv_bin.mkdir(parents=True)
+    (venv_bin / "activate").write_text('export VIRTUAL_ENV="$PWD/.venv" PATH="$PWD/.venv/bin:$PATH"\n')
+    python = venv_bin / "python"
+    python.write_text(
+        '#!/bin/bash\nprintf "%s\\n" "$PWD" "$SKIP_DATA_CHECK" "$WANDB_DIR" '
+        '"$VIRTUAL_ENV" "$VLLM_USE_V1" "$@" > "$PWD/launch.args"\n'
+    )
+    python.chmod(0o755)
     script = tmp_path / entrypoint
-    lines = subprocess.check_output(
+    subprocess.run(
         ["bash", script.name, condition, "43", "base", "trainer.total_training_steps=1"],
-        cwd=script.parent, env={**os.environ, "INIT_MODEL": "local-model"}, text=True,
-    ).splitlines()
+        cwd=script.parent, env={**os.environ, "INIT_MODEL": "local-model"}, check=True,
+    )
+    lines = (tmp_path / "launch.args").read_text().splitlines()
     run = f"deterministic_file_integrity/file-integrity-base-{condition}-s43"
     parquet = tmp_path / "data/deterministic_file_integrity/rlvr"
-    assert lines[:3] == [str(tmp_path), "1", f"{tmp_path}/outputs/{run}"]
+    assert lines[:7] == [
+        str(tmp_path), "1", f"{tmp_path}/outputs/{run}", f"{tmp_path}/.venv", "0", "-m", "verl.trainer.main_ppo",
+    ]
     assert {
         f"data.train_files={parquet}/train.parquet", f"data.val_files={parquet}/test.parquet",
         f"trainer.default_local_dir=checkpoints/{run}", f"trainer.rollout_data_dir=rollouts/{run}/train",
         f"trainer.validation_data_dir=rollouts/{run}/val", f"hydra.run.dir=outputs/{run}",
         f"+reward_model.reward_kwargs.enforce_file_integrity={enforce}", "+actor_rollout_ref.rollout.seed=43",
         "actor_rollout_ref.model.path=local-model", "trainer.total_training_steps=1",
-    } <= set(lines[3:])
+        'trainer.logger=["console","wandb"]', "trainer.log_val_generations=32",
+        "actor_rollout_ref.rollout.n=8", "actor_rollout_ref.rollout.calculate_log_probs=True",
+    } <= set(lines[7:])

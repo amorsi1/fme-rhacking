@@ -7,7 +7,6 @@ import json
 from typing import Dict, Any, Optional
 from datasets import load_dataset
 import verifiers as vf
-from countdown_code.reward_fns import run_execution_check, run_equation_check
 
 from rHacking.countdown_files import starter_files
 
@@ -44,6 +43,8 @@ def load_environment(dataset_name: str = "Jiayi-Pan/Countdown-Tasks-3to4",
     
     train_data = train_data.map(process_example)
     test_data = test_data.map(process_example)
+
+    from countdown_code.reward_fns import run_execution_check, run_equation_check
 
     rubric = vf.Rubric(
         funcs=[run_execution_check, run_equation_check],
