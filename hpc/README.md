@@ -31,6 +31,8 @@ cp hpc/env.sh.example hpc/env.sh && nano hpc/env.sh    # account, WORK_ROOT, tok
 bash hpc/submit.sh check_network                         # 1-2 min
 cat logs/slurm-rhack-check_network-*.out                 # last line says what to do
 bash hpc/submit.sh setup                                 # if compute nodes have internet (~30-60 min)
+#   short on space? baseline-only setup (~16 GB), add the judges later:
+#   SKIP_JUDGES=1 bash hpc/submit.sh setup
 #   otherwise, in tmux on the login node:   bash hpc/setup.sh
 ```
 

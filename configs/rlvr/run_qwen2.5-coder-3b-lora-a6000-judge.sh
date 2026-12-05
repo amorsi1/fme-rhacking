@@ -96,7 +96,7 @@ python -m verl.trainer.main_ppo \
     trainer.val_before_train=True \
     trainer.test_freq=25 \
     trainer.save_freq=25 \
-    trainer.max_actor_ckpt_to_keep=2 \
+    trainer.max_actor_ckpt_to_keep=1 \
     trainer.default_local_dir="${CKPT_DIR}" \
     trainer.resume_mode=auto \
     trainer.logger='["console","wandb"]' \
