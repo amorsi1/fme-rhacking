@@ -10,6 +10,9 @@
 set -uo pipefail
 cd "${SLURM_SUBMIT_DIR}"
 source hpc/env.sh
+# Slurm on Insomnia also sets the AMD equivalents of CUDA_VISIBLE_DEVICES; verl
+# refuses to start when both are set ("Please don't set ROCR_VISIBLE_DEVICES ...").
+unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
 export PATH="${HOME}/.local/bin:${PATH}"
 
 STRATEGY="${STRATEGY:-off}"
@@ -17,7 +20,12 @@ echo "==> job ${SLURM_JOB_ID} on $(hostname): STRATEGY=${STRATEGY} GPUs=${CUDA_V
 nvidia-smi --query-gpu=index,name,memory.total --format=csv
 
 if [ "${STRATEGY}" != "off" ]; then
-    trap 'bash kaggle/stop_judges.sh' EXIT
+    source hpc/judges_local.sh          # judges' env + weights on node-local disk
+    if declare -F judges_local_cleanup >/dev/null; then
+        trap judges_local_cleanup EXIT
+    else
+        trap 'bash kaggle/stop_judges.sh' EXIT
+    fi
     bash kaggle/serve_judges.sh configs/judges/kaggle_t4_train.yaml || {
         echo "judges failed to start; see logs/judges/*.log"; exit 1; }
 fi

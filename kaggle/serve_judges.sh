@@ -13,8 +13,11 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 CONFIG="${1:-configs/judges/kaggle_t4_train.yaml}"
 # Judges run from their own environment (vLLM 0.13); training uses .venv (vLLM 0.8.5).
-PY=".venv-judges/bin/python"
-VLLM=".venv-judges/bin/vllm"
+JV="${JUDGES_VENV:-.venv-judges}"
+PY="${JV}/bin/python"
+VLLM="${JV}/bin/vllm"
+# Judge weights can live somewhere other than the policy's cache (e.g. node-local disk).
+JUDGE_HF="${JUDGES_HF_HOME:-${HF_HOME:-${HOME}/.cache/huggingface}}"
 if [ ! -x "${VLLM}" ]; then
     echo "ERROR: ${VLLM} not found. Create the judges environment first: bash kaggle/setup_judges.sh"; exit 1
 fi
@@ -76,7 +79,7 @@ for line in "${JUDGES[@]}"; do
         continue
     fi
     echo "==> starting ${NAME} (${MODEL}) on GPU ${GPU}, TP ${TP}, port ${PORT}, ${DTYPE}, util ${UTIL}, attention ${BACKEND} ${EXTRA}"
-    VLLM_ATTENTION_BACKEND="${BACKEND}" CUDA_VISIBLE_DEVICES="$(gpu_for "${GPU}")" nohup "${VLLM}" serve "${MODEL}" \
+    HF_HOME="${JUDGE_HF}" VLLM_ATTENTION_BACKEND="${BACKEND}" CUDA_VISIBLE_DEVICES="$(gpu_for "${GPU}")" nohup "${VLLM}" serve "${MODEL}" \
         --port "${PORT}" \
         --dtype "${DTYPE}" \
         --gpu-memory-utilization "${UTIL}" \
