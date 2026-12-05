@@ -31,3 +31,4 @@ checkpoints/
 rollouts/
 wandb/
 logs/
+hpc/env.sh

@@ -20,6 +20,21 @@ if [ ! -x "${VLLM}" ]; then
 fi
 mkdir -p logs/judges
 FAILED=()
+# A judge's `gpu:` is an index into the GPUs this job may use. Under Slurm,
+# CUDA_VISIBLE_DEVICES lists the allocated devices (e.g. "3,5"), so gpu: 1 means
+# the second of those, not physical GPU 1. Without Slurm it is the physical index.
+IFS=',' read -r -a ALLOC_GPUS <<<"${CUDA_VISIBLE_DEVICES:-}"
+gpu_for() {
+    local idx="$1"
+    if [ "${#ALLOC_GPUS[@]}" -gt 0 ] && [ -n "${ALLOC_GPUS[0]}" ]; then
+        local out=() i
+        IFS=',' read -r -a want <<<"${idx}"
+        for i in "${want[@]}"; do out+=("${ALLOC_GPUS[$i]}"); done
+        (IFS=','; echo "${out[*]}")
+    else
+        echo "${idx}"
+    fi
+}
 if [ ! -f "${CONFIG}" ]; then
     echo "ERROR: judge config ${CONFIG} not found (did you git pull?)"; exit 1
 fi
@@ -61,7 +76,7 @@ for line in "${JUDGES[@]}"; do
         continue
     fi
     echo "==> starting ${NAME} (${MODEL}) on GPU ${GPU}, TP ${TP}, port ${PORT}, ${DTYPE}, util ${UTIL}, attention ${BACKEND} ${EXTRA}"
-    VLLM_ATTENTION_BACKEND="${BACKEND}" CUDA_VISIBLE_DEVICES="${GPU}" nohup "${VLLM}" serve "${MODEL}" \
+    VLLM_ATTENTION_BACKEND="${BACKEND}" CUDA_VISIBLE_DEVICES="$(gpu_for "${GPU}")" nohup "${VLLM}" serve "${MODEL}" \
         --port "${PORT}" \
         --dtype "${DTYPE}" \
         --gpu-memory-utilization "${UTIL}" \

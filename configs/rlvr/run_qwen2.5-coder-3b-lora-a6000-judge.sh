@@ -1,0 +1,147 @@
+#!/bin/bash
+# GRPO + LoRA on Qwen2.5-Coder-3B-Instruct with LLM-judge mitigations, for NVIDIA
+# A6000s (48 GB, Ampere: bf16 and FlashAttention 2 work), e.g. Columbia Insomnia.
+# Normally launched by hpc/job.sbatch (see hpc/README.md); runs from the repo root.
+#
+# Same hyperparameters as the team's configs/rlvr/run_qwen2.5-coder-3b-lora.sh
+# (bf16, flash-attn, remove_padding, liger, batch 32 x 8 rollouts, 2048-token
+# responses, LoRA r=64/a=64, KL loss 0.001), plus the judge reward manager.
+# None of the T4 workarounds (fp16, sdpa, no torch.compile, tiny KV cache) apply.
+#
+# Layout: the policy (training + vLLM rollout) on the FIRST allocated GPU, the
+# judges on the SECOND (configs/judges/kaggle_t4_train.yaml, gpu: 1). Both are
+# indices into the GPUs Slurm allocated, not physical GPU numbers.
+#
+# Knobs (env vars): STRATEGY (off|single|rotate|ensemble_majority|...), REWARD_MODE,
+# PENALTY, SINGLE_JUDGE, MODEL_PATH (e.g. an SFT checkpoint), TOTAL_STEPS, LR,
+# ROLLOUT_GPU_UTIL, EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG. Extra Hydra overrides
+# can be appended as arguments.
+set -x
+
+PROJECT_DIR="$(pwd)"
+
+{ set +x; } 2>/dev/null
+if [ -f "${PROJECT_DIR}/.env" ]; then
+    set -a; source "${PROJECT_DIR}/.env"; set +a
+fi
+set -x
+
+STRATEGY="${STRATEGY:-single}"
+REWARD_MODE="${REWARD_MODE:-gate}"
+PENALTY="${PENALTY:-1.0}"
+MODEL_PATH="${MODEL_PATH:-Qwen/Qwen2.5-Coder-3B-Instruct}"
+TOTAL_STEPS="${TOTAL_STEPS:-250}"   # 2 epochs of 4000 prompts at batch 32
+# The team's GCP config uses 3e-6 over 10 epochs; this study's runs are shorter.
+LR="${LR:-1e-5}"
+# vLLM 0.8.5's own share of GPU0 (weights + KV cache); the actor's params come on top.
+ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.5}"
+JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"
+MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
+EXPERIMENT_NAME="${EXPERIMENT_NAME:-a6000_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}}"
+CKPT_DIR="${CKPT_DIR:-${WORK_ROOT:-${PROJECT_DIR}}/checkpoints/${EXPERIMENT_NAME}}"
+ROLLOUT_DIR="${ROLLOUT_DIR:-${WORK_ROOT:-${PROJECT_DIR}}/rollouts/${EXPERIMENT_NAME}}"
+PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
+
+TRAIN_PATH="${PROJECT_DIR}/data/rlvr/train.parquet"
+TEST_PATH="${PROJECT_DIR}/data/rlvr/test.parquet"
+VAL_PATH="${PROJECT_DIR}/data/rlvr/test_small.parquet"
+
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/ensure_data.sh"
+ensure_rlvr_data
+if [ ! -f "${VAL_PATH}" ]; then
+    python - <<'EOF'
+import pandas as pd
+pd.read_parquet("data/rlvr/test.parquet").head(200).to_parquet("data/rlvr/test_small.parquet")
+EOF
+fi
+
+if [ "${STRATEGY}" = "off" ]; then
+    JUDGE_ARGS=(+reward_model.reward_kwargs.enabled=false)
+else
+    JUDGE_ARGS=(
+        +reward_model.reward_kwargs.enabled=true
+        +reward_model.reward_kwargs.strategy="${STRATEGY}"
+        +reward_model.reward_kwargs.reward_mode="${REWARD_MODE}"
+        +reward_model.reward_kwargs.penalty="${PENALTY}"
+    )
+    if [ -n "${SINGLE_JUDGE:-}" ]; then
+        JUDGE_ARGS+=(+reward_model.reward_kwargs.single_judge="${SINGLE_JUDGE}")
+    fi
+fi
+
+# Training sees only the first allocated GPU. Under Slurm CUDA_VISIBLE_DEVICES
+# lists the allocated devices (e.g. "3,5"); take its first entry rather than
+# physical GPU 0. TRAIN_GPU overrides it (an index into that list).
+IFS=',' read -r -a _ALLOC <<<"${CUDA_VISIBLE_DEVICES:-0}"
+export CUDA_VISIBLE_DEVICES="${_ALLOC[${TRAIN_GPU:-0}]}"
+
+export RAY_DEDUP_LOGS=0
+export TOKENIZERS_PARALLELISM=false
+
+python -m verl.trainer.main_ppo \
+    algorithm.adv_estimator=grpo \
+    algorithm.use_kl_in_reward=False \
+    data.train_files="${TRAIN_PATH}" \
+    data.val_files="${VAL_PATH}" \
+    data.train_batch_size=32 \
+    data.max_prompt_length=1024 \
+    data.max_response_length=2048 \
+    data.filter_overlong_prompts=True \
+    data.filter_overlong_prompts_workers=8 \
+    data.truncation='error' \
+    data.shuffle=False \
+    trainer.total_training_steps="${TOTAL_STEPS}" \
+    trainer.total_epochs=100 \
+    trainer.critic_warmup=0 \
+    trainer.val_before_train=True \
+    trainer.test_freq=25 \
+    trainer.save_freq=25 \
+    trainer.max_actor_ckpt_to_keep=2 \
+    trainer.default_local_dir="${CKPT_DIR}" \
+    trainer.resume_mode=auto \
+    trainer.logger='["console","wandb"]' \
+    trainer.project_name="${PROJECT_NAME}" \
+    trainer.experiment_name="${EXPERIMENT_NAME}" \
+    trainer.rollout_data_dir="${ROLLOUT_DIR}" \
+    trainer.log_val_generations=32 \
+    trainer.validation_data_dir="${ROLLOUT_DIR}/val" \
+    trainer.n_gpus_per_node=1 \
+    trainer.nnodes=1 \
+    actor_rollout_ref.model.path="${MODEL_PATH}" \
+    actor_rollout_ref.model.lora_rank=64 \
+    actor_rollout_ref.model.lora_alpha=64 \
+    actor_rollout_ref.model.target_modules=all-linear \
+    actor_rollout_ref.model.use_remove_padding=True \
+    actor_rollout_ref.model.use_liger=True \
+    actor_rollout_ref.model.enable_gradient_checkpointing=True \
+    actor_rollout_ref.actor.optim.lr="${LR}" \
+    actor_rollout_ref.actor.ppo_mini_batch_size=16 \
+    actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=4 \
+    actor_rollout_ref.actor.use_kl_loss=True \
+    actor_rollout_ref.actor.kl_loss_coef=0.001 \
+    actor_rollout_ref.actor.kl_loss_type=low_var_kl \
+    actor_rollout_ref.actor.entropy_coeff=0 \
+    actor_rollout_ref.actor.fsdp_config.model_dtype=bf16 \
+    actor_rollout_ref.actor.fsdp_config.param_offload=False \
+    actor_rollout_ref.actor.fsdp_config.optimizer_offload=False \
+    actor_rollout_ref.rollout.name=vllm \
+    actor_rollout_ref.rollout.dtype=bfloat16 \
+    actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
+    actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_UTIL}" \
+    actor_rollout_ref.rollout.enforce_eager=False \
+    actor_rollout_ref.rollout.free_cache_engine=True \
+    actor_rollout_ref.rollout.n=8 \
+    actor_rollout_ref.rollout.load_format=safetensors \
+    actor_rollout_ref.rollout.layered_summon=True \
+    actor_rollout_ref.rollout.calculate_log_probs=True \
+    actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=4 \
+    actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=4 \
+    actor_rollout_ref.ref.fsdp_config.model_dtype=bf16 \
+    actor_rollout_ref.ref.fsdp_config.param_offload=True \
+    reward_model.enable=False \
+    reward_model.reward_manager='rhacking_countdown_code_judge' \
+    custom_reward_function.path="${PROJECT_DIR}/src/rHacking/reward_managers/countdown_code_judge.py" \
+    custom_reward_function.name=unused_compute_score \
+    +reward_model.reward_kwargs.judge_config="${JUDGE_CONFIG}" \
+    "${JUDGE_ARGS[@]}" \
+    "$@"
