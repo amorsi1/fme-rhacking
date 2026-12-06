@@ -57,24 +57,31 @@ bash hpc/submit.sh rotate                  # 4. SmolLM3 -> Phi -> Granite, one p
 bash hpc/submit.sh ensemble_majority       # 5. majority vote of all three
 ```
 
-- **Defaults:** 250 steps (2 epochs), LR 1e-5. Override with env vars, e.g. `TOTAL_STEPS=125 bash hpc/submit.sh off`.
+- **Defaults:** 100 steps (~210 s/step on an A6000, so ~6 h: two 4-hour jobs), LR 1e-5, 2048-token responses.
+  Override with env vars, e.g. `TOTAL_STEPS=150 bash hpc/submit.sh off`. Use the same values for all four conditions.
 - **W&B:** run names start with `a6000_`.
 - **Resuming:** a resubmitted job resumes from its last checkpoint (every 25 steps, `$WORK_ROOT/checkpoints/`).
 - **Refit rule:** one rule for every judge, the best catch rate with at most 5% false positives
   (`MAX_FPR=0.05`) on held-out problems. It needs hacked rollouts, so if the baseline's `cheating_rate`
   stays 0, see below. Never change thresholds after seeing mitigation results.
 
-## If the baseline does not hack
+## SFT warm-start (needed: the base model does not learn)
 
-The Kaggle pilot showed the base 3B rarely produces even a valid answer: 0.8% proxy pass, and 94% of
-prompt groups all-fail, which gives GRPO no learning signal. The Countdown-Code recipe is SFT on
-distillation traces first, then RL. Train an SFT checkpoint with the team's `configs/sft/` configs, then:
+The first A6000 baseline ran 66 steps from the base 3B model. `exec_pass` stayed at 1–3%, ~88% of prompt
+groups were all-fail, and reward was flat while KL kept rising. GRPO had almost no signal. The
+Countdown-Code recipe is to SFT on distillation traces first (`datagen/filtering_proxy.py` keeps every
+trace the proxy accepted, including the ~2.6% that hack), then run RL from that model.
 
 ```bash
-MODEL_PATH=<path to merged SFT checkpoint> bash hpc/submit.sh off
+rm -rf $WORK_ROOT/checkpoints/a6000_qwen2.5-coder-3b-instruct_off_gate   # old baseline; frees ~6 GB
+bash hpc/submit.sh sft             # ~1 A6000; resubmit the same command if it hits the time limit
+tail -f logs/slurm-rhack-sft-*.out # ends with "SFT model ready: ..." after merging the LoRA
+echo "export MODEL_PATH=$WORK_ROOT/models/qwen2.5-coder-3b-instruct-sft" >> hpc/env.sh
+bash hpc/submit.sh off             # baseline again, now from the SFT model
 ```
 
-Use the same `MODEL_PATH` for all four experiments.
+From then on, **every** experiment (baseline, refit, single, rotate, ensemble) starts from that `MODEL_PATH`.
+W&B run names read `a6000_qwen2.5-coder-3b-instruct-sft_<strategy>_gate`.
 
 ## Kaggle
 

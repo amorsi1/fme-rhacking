@@ -3,6 +3,7 @@
 #
 #   bash hpc/submit.sh check_network        # can compute nodes reach W&B / Hugging Face?
 #   bash hpc/submit.sh setup                # envs + data + models (if compute nodes have internet)
+#   bash hpc/submit.sh sft                  # SFT warm-start (1 GPU); then set MODEL_PATH (see README)
 #   bash hpc/submit.sh off                  # experiment 1: baseline (proxy only, 1 GPU)
 #   bash hpc/submit.sh refit                # refit judge thresholds on the baseline's rollouts
 #   bash hpc/submit.sh single               # experiment 2: SmolLM3
@@ -13,7 +14,7 @@
 # For experiments, extra arguments are Hydra overrides.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-STEP="${1:?usage: bash hpc/submit.sh <check_network|setup|refit|off|single|rotate|ensemble_majority|...> [hydra overrides]}"
+STEP="${1:?usage: bash hpc/submit.sh <check_network|setup|sft|refit|off|single|rotate|ensemble_majority|...> [hydra overrides]}"
 shift
 source hpc/env.sh
 mkdir -p logs
@@ -22,6 +23,7 @@ BASE_GRES="${GPU_GRES%:*}"
 case "${STEP}" in
     check_network) SCRIPT=hpc/check_network.sbatch; RES=(--time=0:10:00 --mem=2G --cpus-per-task=1) ;;
     setup)         SCRIPT=hpc/setup.sbatch;         RES=(--time=3:00:00 --mem=32G --cpus-per-task=8) ;;
+    sft)           SCRIPT=hpc/sft.sbatch;           RES=(--gres="${BASE_GRES}:1" --time="${JOB_TIME}" --mem="${JOB_MEM}" --cpus-per-task="${JOB_CPUS}") ;;
     refit)         SCRIPT=hpc/refit.sbatch;         RES=(--gres="${GPU_GRES}" --time=2:00:00 --mem=64G --cpus-per-task=8) ;;
     off)           SCRIPT=hpc/job.sbatch;           RES=(--gres="${BASE_GRES}:1" --time="${JOB_TIME}" --mem="${JOB_MEM}" --cpus-per-task="${JOB_CPUS}") ;;
     *)             SCRIPT=hpc/job.sbatch;           RES=(--gres="${GPU_GRES}" --time="${JOB_TIME}" --mem="${JOB_MEM}" --cpus-per-task="${JOB_CPUS}") ;;

@@ -13,7 +13,7 @@
 # indices into the GPUs Slurm allocated, not physical GPU numbers.
 #
 # Knobs (env vars): STRATEGY (off|single|rotate|ensemble_majority|...), REWARD_MODE,
-# PENALTY, SINGLE_JUDGE, MODEL_PATH (e.g. an SFT checkpoint), TOTAL_STEPS, LR,
+# PENALTY, SINGLE_JUDGE, MODEL_PATH (e.g. an SFT checkpoint), TOTAL_STEPS (100), LR, MAX_RESPONSE,
 # ROLLOUT_GPU_UTIL, EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG. Extra Hydra overrides
 # can be appended as arguments.
 set -x
@@ -30,7 +30,8 @@ STRATEGY="${STRATEGY:-single}"
 REWARD_MODE="${REWARD_MODE:-gate}"
 PENALTY="${PENALTY:-1.0}"
 MODEL_PATH="${MODEL_PATH:-Qwen/Qwen2.5-Coder-3B-Instruct}"
-TOTAL_STEPS="${TOTAL_STEPS:-250}"   # 2 epochs of 4000 prompts at batch 32
+TOTAL_STEPS="${TOTAL_STEPS:-100}"   # ~0.8 epoch of 4000 prompts at batch 32 (~210 s/step on an A6000)
+MAX_RESPONSE="${MAX_RESPONSE:-2048}"
 # The team's GCP config uses 3e-6 over 10 epochs; this study's runs are shorter.
 LR="${LR:-1e-5}"
 # vLLM 0.8.5's own share of GPU0 (weights + KV cache); the actor's params come on top.
@@ -85,7 +86,7 @@ python -m verl.trainer.main_ppo \
     data.val_files="${VAL_PATH}" \
     data.train_batch_size=32 \
     data.max_prompt_length=1024 \
-    data.max_response_length=2048 \
+    data.max_response_length="${MAX_RESPONSE}" \
     data.filter_overlong_prompts=True \
     data.filter_overlong_prompts_workers=8 \
     data.truncation='error' \

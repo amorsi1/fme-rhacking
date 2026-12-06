@@ -13,7 +13,8 @@ source hpc/env.sh
 # Slurm on Insomnia also sets the AMD equivalents of CUDA_VISIBLE_DEVICES; verl
 # refuses to start when both are set ("Please don't set ROCR_VISIBLE_DEVICES ...").
 unset ROCR_VISIBLE_DEVICES HIP_VISIBLE_DEVICES
-BASELINE="${BASELINE:-a6000_qwen2.5-coder-3b-instruct_off_gate}"
+MODEL_TAG="$(basename "${MODEL_PATH:-Qwen/Qwen2.5-Coder-3B-Instruct}" | tr '[:upper:]' '[:lower:]')"
+BASELINE="${BASELINE:-a6000_${MODEL_TAG}_off_gate}"
 ROLLOUTS="${ROLLOUTS:-${WORK_ROOT}/rollouts/${BASELINE}}"
 MAX_FPR="${MAX_FPR:-0.05}"
 
