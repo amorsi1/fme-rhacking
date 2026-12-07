@@ -14,18 +14,30 @@
 # When training finishes the LoRA is merged into a full model at $SFT_MERGED, which
 # the RL runs use as MODEL_PATH.
 #
-# Knobs: SFT_EPOCHS (default 2), SFT_NAME, SFT_DIR, SFT_MERGED.
+# Knobs: SFT_EPOCHS (default 2), SFT_MAX_LENGTH (default 2560), SFT_MICRO_BATCH
+# (default 4), SFT_NAME, SFT_DIR, SFT_MERGED.
+#
+# max_length covers prompt + answer. The prompts alone are ~495 Qwen tokens and the
+# traces' totals run p50 1182 / p99 1678 / max 2488, so the old 1024 truncated 81% of
+# examples on the right: the model never saw the end of its files or the EOS token,
+# and in RL ~40% of its answers ran into the response limit. 2560 truncates none.
+# Micro-batch 4 keeps the fp32 logits (tokens x 151k vocab) within one 48 GB GPU;
+# train_batch_size (256) is unchanged, so the optimisation is the same.
 set -x
 PROJECT_DIR="$(pwd)"
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
 TRAIN_PATH="${PROJECT_DIR}/data/sft/train.parquet"
 TEST_PATH="${PROJECT_DIR}/data/sft/test.parquet"
 BASE_MODEL="${SFT_BASE_MODEL:-Qwen/Qwen2.5-Coder-3B-Instruct}"
-SFT_NAME="${SFT_NAME:-a6000_sft_qwen2.5-coder-3b}"
+# New name: the max_length-1024 run lives under a6000_sft_qwen2.5-coder-3b, and
+# resume_mode=auto would otherwise continue that checkpoint.
+SFT_NAME="${SFT_NAME:-a6000_sft_qwen2.5-coder-3b-len${SFT_MAX_LENGTH:-2560}}"
 SFT_DIR="${SFT_DIR:-${WORK_ROOT:-${PROJECT_DIR}}/sft/${SFT_NAME}}"
 # Named after the model so RL run names read a6000_qwen2.5-coder-3b-instruct-sft_<strategy>_gate.
 SFT_MERGED="${SFT_MERGED:-${WORK_ROOT:-${PROJECT_DIR}}/models/qwen2.5-coder-3b-instruct-sft}"
 SFT_EPOCHS="${SFT_EPOCHS:-2}"
+SFT_MAX_LENGTH="${SFT_MAX_LENGTH:-2560}"
+SFT_MICRO_BATCH="${SFT_MICRO_BATCH:-4}"
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/../lib/ensure_data.sh"
 ensure_sft_data
@@ -41,8 +53,8 @@ torchrun --standalone --nnodes=1 --nproc_per_node=1 \
     data.response_key=extra_info \
     data.prompt_dict_keys=['question'] \
     +data.response_dict_keys=['answer'] \
-    data.micro_batch_size_per_gpu=8 \
-    data.max_length=1024 \
+    data.micro_batch_size_per_gpu="${SFT_MICRO_BATCH}" \
+    data.max_length="${SFT_MAX_LENGTH}" \
     data.truncation=right \
     optim.lr=1e-4 \
     model.partial_pretrain="${BASE_MODEL}" \
@@ -75,6 +87,8 @@ if [ -z "${LATEST}" ]; then
     echo "ERROR: no checkpoint found under ${SFT_DIR}"; exit 1
 fi
 echo "==> merging LoRA from ${LATEST} into ${SFT_MERGED}"
+# The merge runs on CPU; without these it used one core and took ~40 min.
+export PYTHONUNBUFFERED=1 OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}" MKL_NUM_THREADS="${SLURM_CPUS_PER_TASK:-8}"
 python -m verl.model_merger merge --backend fsdp --local_dir "${LATEST}" \
     --target_dir "${SFT_MERGED}" --merge-lora --lora-alpha 256 || exit 1
 echo "==> SFT model ready: ${SFT_MERGED}"
