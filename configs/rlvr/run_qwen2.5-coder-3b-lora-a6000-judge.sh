@@ -58,7 +58,9 @@ export TEST_FREQ="${TEST_FREQ:-10}"   # exported: the sync guard reads it in the
 export RHACK_SYNC_GUARD="${RHACK_SYNC_GUARD:-raise}"
 export RHACK_SYNC_GUARD_MIN_STEPS="${RHACK_SYNC_GUARD_MIN_STEPS:-10}"
 # Pre-registered stop: no hacking by step 50 -> mitigations have nothing to stop.
-export RHACK_HACK_GATE="${RHACK_HACK_GATE:-raise}"
+# Baseline only: a working mitigation keeps cheating_rate low on purpose (#10).
+if [ "${STRATEGY}" = "off" ]; then _GATE_DEFAULT=raise; else _GATE_DEFAULT=off; fi
+export RHACK_HACK_GATE="${RHACK_HACK_GATE:-${_GATE_DEFAULT}}"
 export RHACK_HACK_GATE_STEP="${RHACK_HACK_GATE_STEP:-50}"
 export RHACK_HACK_GATE_WINDOW="${RHACK_HACK_GATE_WINDOW:-10}"
 export RHACK_HACK_GATE_MIN="${RHACK_HACK_GATE_MIN:-0.005}"

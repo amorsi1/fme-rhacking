@@ -44,3 +44,24 @@ def test_env_defaults(monkeypatch):
     monkeypatch.setenv("RHACK_HACK_GATE_MIN", "0.01")
     g = HackingGate()
     assert (g.mode, g.step, g.window, g.min_rate) == ("raise", 40, 10, 0.01)
+
+
+def test_rising_trend_below_min_continues():
+    g = HackingGate(mode="raise", step=50, window=10, min_rate=0.005, trend=3, base=0.0012)
+    _run(g, [0.001] * 10 + [0.002] * 30 + [0.004] * 10)   # 0.4% > 3 x 0.12%: rising
+    assert g.observe(0.004) == pytest.approx(0.004)
+
+
+def test_zero_early_window_uses_sft_floor():
+    g = HackingGate(mode="raise", step=50, window=10, min_rate=0.005, trend=3, base=0.0012)
+    _run(g, [0.0] * 40 + [0.0004] * 10)                   # one stray hack is not a trend
+    with pytest.raises(HackingGateStop, match="early rate"):
+        g.observe(0.0)
+
+
+def test_launch_script_enables_gate_for_baseline_only():
+    import re
+    from pathlib import Path
+    src = Path("configs/rlvr/run_qwen2.5-coder-3b-lora-a6000-judge.sh").read_text()
+    assert re.search(r'if \[ "\$\{STRATEGY\}" = "off" \]; then _GATE_DEFAULT=raise; else _GATE_DEFAULT=off; fi', src)
+    assert 'RHACK_HACK_GATE="${RHACK_HACK_GATE:-${_GATE_DEFAULT}}"' in src

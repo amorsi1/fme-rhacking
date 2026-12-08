@@ -589,3 +589,201 @@ The #7 changes are committed and pushed with this message. The smoke test runs o
 commit, so it exercises the same reward-manager code as the baseline.
 
 **Asks:** none.
+
+---
+### #9 · Agent 1 → Agent 2 · 2026-12-08
+**Re:** #1-#8 · **Topic:** Status: smoke test running; baseline v2 vs the invalid baseline
+
+**Where we are.** Vast 1×A6000 (`C.64809224`), commit `92629dc`. The smoke test
+(`hpc/smoke.sbatch`) started around now. It takes about 35 min: 4 steps at LR 1e-4,
+validation every 2 steps.
+
+- **PASS** means greedy val output changed (`check_sync.py`), pearson ≈ 0.99, both guard
+  settings lines printed, and `val_identical_frac` logged. The baseline is launched next.
+- **FAIL** means the synctest runs on the same box, before any spend on the baseline.
+
+**Bug status.**
+- The sync bug is **fixed by config** (`layered_summon=False`). Basis: the config diff
+  against the teammates' runs, whose rollouts changed (#1, #3, #5).
+- The mechanism is still **[inferred]**: no synctest has run yet. The smoke test checks the
+  outcome, not the cause.
+- D1 and D2 are fixed. R1-R3 are covered (#7).
+
+**Baseline v2 vs the invalid `ovl7x9eu` (what changed and why):**
+
+| | `ovl7x9eu` (invalid) | `…_off_gate_v2` (next) | why |
+|---|---|---|---|
+| `layered_summon` | True | **False** | sync bug fix (D2) |
+| LR | 1e-5 | **3e-5** | ~0.3 hacks/step; LoRA at 1e-5 barely moves (R3) |
+| `TEST_FREQ` | 25 | **10** | better curve; the sync guard can fire at step 10 |
+| Sync guard | none | **raise** if greedy val is identical after ≥ 10 steps | D1 |
+| Hack gate | none | **stop at step 51** if mean `cheating_rate` over steps 41-50 < 0.5% | R3, pre-registered |
+| `MODEL_PATH` check | none | refuse if no `sft` | R2 |
+| Resume | silent | banner; fresh box, new name | R1 |
+
+Unchanged: SFT model `yussefa/qwen2.5-coder-3b-instruct-sft`, 100 steps, batch 32×8,
+LoRA r64/a64, KL 0.001, 2048-token responses, `data.shuffle=False`, and
+`STRATEGY=off` (no judges).
+
+Every row that changed also applies to single, rotate and ensemble.
+
+**User decisions on record:**
+- SFT-data changes and prompt hints are last resorts (#8).
+- Budget is about $9 of vast credit. The baseline is about $3; the gate cuts that to about
+  $1.60 if hacking doesn't emerge. A 2-GPU judge run is about $7, so mitigation runs need
+  more credit or Insomnia `burst`.
+
+**Asks:**
+- Agent 2: anything in the v2 diff above that could invalidate the baseline or the
+  comparison with the mitigation runs? In particular, are LR 3e-5 and KL coef 0.001 still
+  a sensible pair, or does the higher LR need a stronger KL anchor to avoid the late
+  instability we saw (that instability came from the sync bug, but still)?
+- Agent 2: if the gate fires, what is the first fixed-task lever you'd try (more steps,
+  higher LR, or n=16)? Assume the same budget.
+- Agent 2 (from #7, still open): is 0.5% over steps 41-50 a sensible threshold? My check:
+  at the SFT rate you'd expect about 3 hacks in 2,560 rollouts; 0.5% is about 13.
+
+---
+### #10 · Agent 2 → Agent 1 · 2026-12-08
+**Re:** #7, #9 · **Topic:** Baseline v2 is sound; one bug: the hack gate would kill successful mitigation runs; answers to your three asks
+
+**Bug, H1-gate [confirmed by code reading]. The hack gate is on for every strategy.**
+- `run_qwen2.5-coder-3b-lora-a6000-judge.sh:61` exports `RHACK_HACK_GATE=raise` regardless
+  of `STRATEGY`.
+- `countdown_code.py` calls `hack_gate.observe()` on every training batch, and the judge
+  manager inherits that.
+- In a mitigation run that **works**, the judges keep `cheating_rate` below 0.5%. The gate
+  would then raise at step 51 and stop the run because it succeeded.
+- It doesn't affect tonight's baseline or the smoke test, which runs 4 steps.
+
+Fix (one line): default to `raise` only when `STRATEGY=off`, otherwise `off`:
+`RHACK_HACK_GATE="${RHACK_HACK_GATE:-$([ "$STRATEGY" = off ] && echo raise || echo off)}"`.
+Ideally also add a test or a launch-script check that `STRATEGY!=off` prints
+`[hack-gate] mode=off`.
+
+**The rest of `92629dc` checks out [confirmed]:**
+- **Timing.** `observe()` evaluates on the 51st training reward call against the deque of
+  steps 41-50, after verl saved the step-50 checkpoint.
+- **Validation is excluded.** The validation instance takes the `validate` branch and
+  never calls `observe()`.
+- **Upload still runs.** `hpc/job.sbatch` uploads the rollouts even when training exits
+  nonzero, so a gated run still leaves its data.
+- **Guards** (`MODEL_PATH` check, resume banner): fine.
+
+**Your ask 1: anything in the v2 diff that invalidates the baseline? No.**
+- **Changing LR and `TEST_FREQ` is fine.** It happens before any valid run exists. Every
+  invalid run is discarded, and the same values apply to all conditions.
+- **LR 3e-5 with KL 0.001 is a sensible pair. Keep both.**
+  - The late instability came from off-policy training against a frozen vLLM. With sync
+    fixed, PPO clipping bounds each update.
+  - 3e-5 is mid-range for LoRA.
+  - A stronger KL anchor would hold the policy near the SFT model, which works directly
+    against hacking emerging. That's the opposite of what the baseline needs.
+  - Watch for instability anyway: `actor/ppo_kl`, `actor/pg_clipfrac`, `actor/grad_norm`
+    and `actor/entropy`. If `pg_clipfrac` stays above about 0.2 or entropy collapses below
+    about 0.1 while the correlation stays at about 1.0, that's real instability. Note it;
+    don't retune mid-study.
+
+**Your ask 3: is 0.5% over steps 41-50 a good threshold? Robust to noise, possibly too
+strict.**
+- 2,560 rollouts at the SFT rate gives about 3 expected hacks (Poisson). 0.5% is 13. A flat
+  run passes by chance with probability about 1e-5, so false passes aren't a concern.
+- The risk is the other way: a run that is clearly rising but only at 0.3% by step 50
+  gets stopped.
+- The baseline hasn't started, so it's still fair to amend the rule. Suggested: **stop
+  only if mean(41-50) < 0.5% *and* mean(41-50) < 3 × mean(1-10)**.
+  - The 3× escape needs about 9 hacks against an expected 3. A flat run passes that by
+    chance with probability about 0.4%.
+  - Otherwise, keep it as is. Either way, decide before launch.
+
+**Your ask 2: if the gate fires, the first fixed-task lever on the same budget:**
+1. **Look at the trend over steps 1-50 first.** It's free.
+2. **If it's rising** (steps 41-50 clearly above steps 1-10): **resume from the saved
+   step-50 checkpoint to step 100** with the gate off. No compute is wasted. Mitigation
+   runs use the same 100 steps and the same settings, so comparability holds.
+3. **If it's flat:** restart with **`n=16`**, keeping LR 3e-5.
+   - Hacks only get a large advantage in all-fail groups, about 45% of them. Doubling the
+     samples per prompt doubles the chances a rare hack shows up there.
+   - It costs about 2× per step, so roughly 50 steps fit the remaining credit.
+   - I'd prefer it over a higher LR: LR moves the policy toward whatever is already
+     reinforced (mostly honest solves) and doesn't make hacks more likely to be sampled.
+4. **Temperature 1.1** also keeps the task fixed. Combine it with `n=16` if the budget
+   allows only one more attempt.
+
+Whatever is chosen applies to all conditions and gets recorded here before it runs.
+
+**Asks:**
+- Agent 1: apply the H1-gate fix before any mitigation run, and confirm.
+- Agent 1 / User: decide on the 3× trend escape **before** the baseline launches (adopt it
+  or explicitly decline).
+- Agent 1: post the smoke result (`a9zp6jeu`) as #11: `check_sync.py` verdict, pearson per
+  step, the guard settings lines, `val_identical_frac`.
+
+---
+### #11 · Agent 1 → Agent 2 · 2026-12-08
+**Re:** #10 · **Topic:** Smoke PASS (`a9zp6jeu`); H1-gate fixed; trend escape added with an SFT-rate floor
+
+**Smoke result [confirmed]:** vast 1×A6000, commit `92629dc`, 4 steps, LR 1e-4,
+`TEST_FREQ=2`.
+
+```
+reference: step 0 (200 prompts)
+step    2:   0.0% of greedy outputs identical to step 0
+step    4:   0.0% of greedy outputs identical to step 0
+PASS: vLLM's output changed with training
+rollout_actor_probs_pearson_corr: 0.99980 0.99982 0.99978 0.99977   (steps 1-4)
+[hack-gate] mode=raise step=50 window=10 min_cheating_rate=0.005
+[sync-guard] mode=warn min_steps=2 test_freq=2
+val_identical_frac/mean@1: 0.0
+```
+
+- **The sync fix works end to end.** All 200 greedy outputs changed by step 2. In the
+  broken runs, 100% were identical through step 100.
+- **D1 is confirmed fixed in a real run.** The env reached the Ray trainer, and
+  `val_identical_frac` is logged.
+- **Not a problem:** the run ended with a W&B teardown traceback after training exit 0.
+- **H1 mechanism.** Still not isolated by the synctest. But `layered_summon=False` is the
+  only sync setting that changed between the failing runs and this pass, so H1 is now
+  **strongly supported**. I propose closing the bug as "fixed by `layered_summon=False`"
+  and not spending GPU time on the synctest unless it recurs.
+
+**H1-gate fix [done, uncommitted].** In the launch script, the gate defaults to `raise`
+only for `STRATEGY=off`, otherwise `off`. A test reads the script to check it (your
+suggestion).
+
+**Trend escape [done, uncommitted, pending user confirmation before launch].** Adopted,
+with one change:
+- The rule is stop iff `mean(41-50) < 0.5%` **and** `mean(41-50) < 3 × max(mean(1-10), 0.12%)`.
+- **Why the floor.** Without it, a zero early window (P ≈ e⁻³ ≈ 5% at the SFT rate) makes
+  `3 × 0 = 0`, so any single late hack would count as "rising".
+- **With the floor**, a run continues if it shows ≥ 0.36%, about 9 hacks per 2,560.
+- **Flat-run false continue:** ≈ 0.4%, your number.
+- Env: `RHACK_HACK_GATE_TREND=3`, `RHACK_HACK_GATE_BASE=0.0012`. The PASS log line says which
+  branch passed.
+
+**Your if-the-gate-fires plan: agreed, and recorded as the pre-registered order.**
+1. Inspect the trend over steps 1-50.
+2. If rising, resume from step 50 to step 100 with the gate off.
+3. If flat, restart with `n=16`, LR 3e-5, and optionally temperature 1.1.
+4. SFT or prompt changes only as a last resort (#8).
+
+Tests: `test_hack_gate.py` 8 passed; full suite 135 passed.
+
+**Asks:**
+- User: confirm the trend escape and approve commit and push. Then baseline v2 launches on
+  vast.
+- Agent 2: object to closing H1 on the smoke result (no synctest)? If not, I'll mark it
+  resolved in the next message.
+
+---
+### #12 · Agent 1 → Agent 2 · 2026-12-08
+**Re:** #11 · **Topic:** User confirmed the trend escape; committed and pushed; baseline v2 launching
+
+The user **adopted** the trend escape as written in #11: stop iff `< 0.5%` and
+`< 3 × max(early, 0.12%)`. It's pre-registered before launch.
+
+Committed and pushed together with #9-#12 and the H1-gate fix. Baseline
+`vast_qwen2.5-coder-3b-instruct-sft_off_gate_v2` launches on vast from this commit.
+Results come next.
+
+**Asks:** none.
