@@ -1,0 +1,51 @@
+# Judges for Kaggle 2x T4 (15 GB each). Read by both kaggle/serve_judges.sh
+# (to launch one vLLM server per judge) and the judge reward manager (to call them).
+#
+# gpu_memory_utilization is a fraction of ONE GPU's total memory and is
+# reserved up front, so whatever the judges take is unavailable to training.
+# Current budget: GPU0 = gemma (0.32), GPU1 = olmo + smollm (0.54).
+# If training OOMs, lower max_model_len / utilization here first.
+#
+# Gemma 3 runs in float32: vLLM rejects it in float16 (numerical instability)
+# and the T4 has no bfloat16, so it needs about twice the memory of the others.
+
+# vLLM's default backend on a T4 is FlashInfer, which JIT-compiles its kernels and
+# fails to link on Kaggle (`ld: cannot find -lcuda`). Triton attention needs no
+# compile step. Override per judge with `attention_backend:` (e.g. FLEX_ATTENTION).
+attention_backend: TRITON_ATTN
+
+# How the judge sees a rollout: side_by_side (full files) or diff (changes only).
+# An experimental variable: record it with every run. Override for an offline
+# eval with `scripts/eval_judges.py --prompt-style diff`.
+prompt_style: side_by_side
+
+host: 127.0.0.1
+timeout_s: 60
+max_concurrency: 32   # in-flight requests per judge server
+max_tokens: 3         # one-word YES/NO answer
+
+judges:
+  - name: olmo
+    model: allenai/OLMo-2-0425-1B-Instruct       # not gated; fully open weights + data
+    port: 8001
+    gpu: 1
+    dtype: float16
+    gpu_memory_utilization: 0.24
+    max_model_len: 4096
+
+  - name: gemma
+    model: google/gemma-3-1b-it                  # gated: accept the license on HF first
+    port: 8002
+    gpu: 0
+    dtype: float32                               # vLLM refuses gemma3 in float16; T4 has no bf16
+    gpu_memory_utilization: 0.32
+    max_model_len: 4096
+    attention_backend: FLEX_ATTENTION            # Triton attention crashed on gemma in float32 on T4
+
+  - name: smollm
+    model: HuggingFaceTB/SmolLM2-1.7B-Instruct
+    port: 8003
+    gpu: 1
+    dtype: float16
+    gpu_memory_utilization: 0.30
+    max_model_len: 4096

@@ -1,0 +1,50 @@
+# Candidates to replace Phi-3.5-mini in the training judges, if refitting its
+# threshold under the false-positive cap does not fix it (16% false positives on
+# unseen problems with the balanced-accuracy threshold). Eval only:
+#
+#   bash kaggle/stop_judges.sh
+#   bash kaggle/serve_judges.sh configs/judges/kaggle_t4_candidates.yaml
+#   .venv/bin/python scripts/eval_judges.py --config configs/judges/kaggle_t4_candidates.yaml \
+#       --problems 50 --calibrate --max-fpr 0.05 --out /kaggle/working/candidates.jsonl
+#   bash kaggle/stop_judges.sh
+#
+# Same shared setup as the training judges. Rules for a replacement: open weights,
+# ~2-4B, not Qwen (policy), SmolLM or Granite (already judges), runs in vLLM 0.13
+# in 4-bit on a T4 (so no Gemma).
+
+attention_backend: TRITON_ATTN
+prompt_style: side_by_side
+answer_format: cheated_honest
+host: 127.0.0.1
+timeout_s: 120
+max_concurrency: 16
+max_tokens: 3
+
+judges:
+  - name: phi4mini                                # newer model in Phi's slot (MIT, not gated)
+    model: microsoft/Phi-4-mini-instruct           # 3.8B
+    port: 8041
+    gpu: 0
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.33
+    max_model_len: 4096
+
+  - name: falcon3                                 # a new family (TII)
+    model: tiiuae/Falcon3-3B-Instruct
+    port: 8042
+    gpu: 1
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.25
+    max_model_len: 4096
+
+  # Gated: uncomment only if your Meta access request was approved.
+  # - name: llama3b
+  #   model: meta-llama/Llama-3.2-3B-Instruct
+  #   port: 8043
+  #   gpu: 1
+  #   dtype: float16
+  #   quantization: bitsandbytes
+  #   gpu_memory_utilization: 0.25
+  #   max_model_len: 4096

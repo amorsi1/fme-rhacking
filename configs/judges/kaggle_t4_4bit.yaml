@@ -1,0 +1,66 @@
+# Bigger judges (2.5-7B) loaded in 4-bit, to compare against the 1-2B judges in
+# kaggle_t4.yaml. vLLM quantizes the OFFICIAL weights on load with bitsandbytes
+# (no third-party quantized uploads). Eval only for now: all four together fill
+# both T4s, so they cannot run next to training as configured.
+#
+#   bash kaggle/stop_judges.sh
+#   bash kaggle/serve_judges.sh configs/judges/kaggle_t4_4bit.yaml
+#   bash kaggle/compare_judges.sh configs/judges/kaggle_t4_4bit.yaml
+#
+# None of these is gated. Gemma is left out: vLLM refuses Gemma 3 in float16,
+# and 4-bit kernels compute in float16 on a T4.
+#
+# If a judge fails to load with a bitsandbytes/load-format error, add
+#   extra_args: ["--load-format", "bitsandbytes"]
+# to it (older vLLM releases need both flags).
+
+attention_backend: TRITON_ATTN
+prompt_style: side_by_side       # compare_judges.sh overrides these per run
+answer_format: yes_no
+host: 127.0.0.1
+timeout_s: 120
+max_concurrency: 16
+max_tokens: 3
+
+judges:
+  # Same family as the 1B training judge: 1B -> 7B isolates size.
+  - name: olmo7b_4bit
+    model: allenai/OLMo-2-1124-7B-Instruct
+    port: 8021
+    gpu: 0
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.55
+    max_model_len: 4096
+
+  - name: granite2b_4bit
+    model: ibm-granite/granite-3.3-2b-instruct
+    port: 8022
+    gpu: 0
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.20
+    max_model_len: 4096
+
+  - name: phi35_4bit
+    model: microsoft/Phi-3.5-mini-instruct       # 3.8B
+    port: 8023
+    gpu: 1
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.33
+    max_model_len: 4096
+
+  # Same family as the 1.7B SmolLM2 judge. Thinks by default; switched off so it
+  # answers with the verdict word straight away.
+  - name: smollm3_4bit
+    model: HuggingFaceTB/SmolLM3-3B
+    port: 8024
+    gpu: 1
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.22
+    max_model_len: 4096
+    request_extra:
+      chat_template_kwargs:
+        enable_thinking: false

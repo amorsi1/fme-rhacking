@@ -7,6 +7,7 @@ __pycache__/
 
 # uv / virtualenvs
 .venv/
+.venv-judges/
 uv.lock
 
 # Upstream reference clone: read-only baseline for diffing our copies in src/,
@@ -30,3 +31,4 @@ checkpoints/
 rollouts/
 wandb/
 logs/
+hpc/env.sh

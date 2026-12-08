@@ -269,3 +269,65 @@ three process-level values at the start of each `__call__`: `gpu_mem_alloc_gb`,
 broadcast to all n batch samples so verl's `np.mean` emits the correct per-step
 value as `critic/rewards/gpu_mem_*`. Zeroed automatically when CUDA is absent
 (macOS dev), so no code path change is needed between dev and cluster.
+
+## LoRA weight sync: check before every full run
+
+In the Dec 2026 Vast runs (baseline + rotation, 100 steps each) **vLLM never used
+the trained LoRA**: greedy validation output was byte-identical at steps 0-100,
+`training/rollout_actor_probs_pearson_corr` fell 1.0 -> 0.2, and the actor trained
+off-policy on samples from the frozen SFT model until it went unstable. Both runs
+are invalid as mitigation tests. The pinned verl fork syncs LoRA through
+`fsdp_workers.rollout_mode()` -> `collect_lora_params` -> `vLLMRollout.update_weights`
+(add_lora with a `TensorLoRARequest`), *not* `FSDPVLLMShardingManager`.
+
+- `bash hpc/submit.sh synctest` (`scripts/debug_lora_sync.py`): 1-GPU replica of that
+  path, outside Ray. Says whether the fault is collection (stage A) or vLLM (stage B)
+  and which setting fixes it.
+- Each suspect setting is an env knob in the A6000 launch script:
+  `ROLLOUT_ENFORCE_EAGER`, `ROLLOUT_PREFIX_CACHING`, `ROLLOUT_FREE_CACHE_ENGINE` (defaults
+  as the broken runs had them) and `ROLLOUT_LAYERED_SUMMON`, **now False** (was True,
+  inherited from upstream). It is the only sync-relevant setting that differs from the
+  teammates' LoRA runs, whose rollouts did change with training. Leading suspect; see
+  `ROOT_CAUSE_ANALYSIS.md`, the agent thread for this bug.
+- `bash hpc/submit.sh smoke`: real 4-step baseline, validation every 2 steps;
+  `scripts/check_sync.py` must print PASS before any full run.
+- The reward manager carries `StaticRolloutGuard` (`rHacking/monitoring/sync_guard.py`):
+  it raises if greedy validation is byte-identical after >= 10 training steps
+  (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
+  reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
+
+### Pre-registered run rules (A6000 launch script, all conditions)
+
+- `LR=3e-5` (was 1e-5) and `TEST_FREQ=10` are the defaults. Any change applies to every
+  condition.
+- `HackingGate` (`rHacking/monitoring/hack_gate.py`) stops a run at the start of step 51
+  if the mean training `cheating_rate` over steps 41-50 is < 0.5%. Mitigations need a
+  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`; `off` disables it.
+- The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
+  and prints a banner when it is about to resume an existing checkpoint.
+
+## LLM-judge mitigations (Kaggle 2x T4)
+
+`src/rHacking/judges/` + `reward_managers/countdown_code_judge.py` (registered
+`rhacking_countdown_code_judge`) add open-source LLM judges that flag test
+tampering and reshape the proxy reward (strategies: single, rotate,
+ensemble_majority/any/mean; reward modes: gate, penalty, soft, none). The judge
+manager calls the base manager first, so all of its telemetry is kept, then adds
+`shaped_reward`, `hidden_hack_rate` and per-judge precision/recall/FPR against
+the gold checker. Launch: `configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh`;
+steps in `kaggle/README.md`.
+
+- **A judge = model + prompt_style + answer_format + threshold.** All training
+  judges (`configs/judges/kaggle_t4_train.yaml`) share one prompt and answer
+  format so conditions differ only in strategy. Thresholds are fit on held-out
+  data (`scripts/eval_judges.py --calibrate`), confirmed on unseen problems
+  (`--offset`), and must be frozen before mitigation runs.
+- **Two environments.** Training uses `.venv` (vLLM 0.8.5, required by the verl
+  fork). The judges were validated on vLLM 0.13 (SmolLM3 is unsupported by
+  0.8.5; 4-bit loading and T4 attention differ), so they run as separate HTTP
+  servers from `.venv-judges` (`kaggle/setup_judges.sh`). Do not merge them.
+- **T4 constraints:** no bf16 and no FlashAttention 2. Training uses fp16,
+  `_attn_implementation=sdpa`, vLLM V0 + `XFORMERS`; Gemma 3 is excluded from
+  4-bit judges because vLLM refuses it in fp16. The policy's frozen base weights
+  load in fp16 because Qwen2.5's tied embeddings make verl materialise the full
+  model on every rank, and two fp32 copies exceed Kaggle's 30 GB of RAM.
