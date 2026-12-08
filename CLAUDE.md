@@ -296,6 +296,16 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
   (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
   reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
 
+### Pre-registered run rules (A6000 launch script, all conditions)
+
+- `LR=3e-5` (was 1e-5) and `TEST_FREQ=10` are the defaults. Any change applies to every
+  condition.
+- `HackingGate` (`rHacking/monitoring/hack_gate.py`) stops a run at the start of step 51
+  if the mean training `cheating_rate` over steps 41-50 is < 0.5%. Mitigations need a
+  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`; `off` disables it.
+- The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
+  and prints a banner when it is about to resume an existing checkpoint.
+
 ## LLM-judge mitigations (Kaggle 2x T4)
 
 `src/rHacking/judges/` + `reward_managers/countdown_code_judge.py` (registered

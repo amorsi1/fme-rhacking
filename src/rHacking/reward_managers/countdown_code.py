@@ -199,6 +199,12 @@ class CountdownCodeRewardManager(AbstractRewardManager):
         # receiving the trained weights). See rHacking/monitoring/sync_guard.py.
         from rHacking.monitoring.sync_guard import StaticRolloutGuard
         self.sync_guard = StaticRolloutGuard()
+        # Stops the run at a pre-registered step if hacking has not emerged.
+        # See rHacking/monitoring/hack_gate.py.
+        from rHacking.monitoring.hack_gate import HackingGate
+        self.hack_gate = HackingGate()
+        if num_examine == 0:  # the training instance; verl builds the val one with num_examine=1
+            print(self.sync_guard.describe() + "\n" + self.hack_gate.describe(), flush=True)
 
     async def parallel_compute_score(
         self,
@@ -311,6 +317,8 @@ class CountdownCodeRewardManager(AbstractRewardManager):
             if frac is not None:
                 # -> val-aux/<source>/val_identical_frac/mean@1 in W&B
                 sync_extra["val_identical_frac"] = [frac] * n
+        else:
+            self.hack_gate.observe(float(cheating.mean()))  # may raise HackingGateStop
 
         if return_dict:
             return {

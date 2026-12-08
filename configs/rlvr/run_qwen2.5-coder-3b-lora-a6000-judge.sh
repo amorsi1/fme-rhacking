@@ -14,7 +14,8 @@
 #
 # Knobs (env vars): STRATEGY (off|single|rotate|ensemble_majority|...), REWARD_MODE,
 # PENALTY, SINGLE_JUDGE, MODEL_PATH (e.g. an SFT checkpoint), TOTAL_STEPS (100), LR, MAX_RESPONSE,
-# ROLLOUT_GPU_UTIL, EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG, TEST_FREQ. Extra Hydra
+# ROLLOUT_GPU_UTIL, EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG, TEST_FREQ (10),
+# RHACK_HACK_GATE* (stop at step 50 if cheating_rate < 0.5%). Extra Hydra
 # overrides can be appended as arguments.
 #
 # LoRA -> vLLM weight sync (Dec 2026: the Vast runs' vLLM never used the trained
@@ -43,23 +44,46 @@ PENALTY="${PENALTY:-1.0}"
 MODEL_PATH="${MODEL_PATH:-Qwen/Qwen2.5-Coder-3B-Instruct}"
 TOTAL_STEPS="${TOTAL_STEPS:-100}"   # ~0.8 epoch of 4000 prompts at batch 32 (~210 s/step on an A6000)
 MAX_RESPONSE="${MAX_RESPONSE:-2048}"
-# The team's GCP config uses 3e-6 over 10 epochs; this study's runs are shorter.
-LR="${LR:-1e-5}"
+# The team's GCP config uses 3e-6 over 10 epochs (~1250 steps); ours are 100 steps.
+# 3e-5 (was 1e-5): LoRA needs a higher LR than full fine-tuning, and at ~0.3 hacked
+# rollouts per step 1e-5 barely moves the policy. Same LR for every condition.
+LR="${LR:-3e-5}"
 # vLLM 0.8.5's own share of GPU0 (weights + KV cache); the actor's params come on top.
 ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.5}"
 ROLLOUT_ENFORCE_EAGER="${ROLLOUT_ENFORCE_EAGER:-False}"
 ROLLOUT_PREFIX_CACHING="${ROLLOUT_PREFIX_CACHING:-True}"
 ROLLOUT_LAYERED_SUMMON="${ROLLOUT_LAYERED_SUMMON:-False}"
 ROLLOUT_FREE_CACHE_ENGINE="${ROLLOUT_FREE_CACHE_ENGINE:-True}"
-export TEST_FREQ="${TEST_FREQ:-25}"   # exported: the sync guard reads it in the Ray trainer
+export TEST_FREQ="${TEST_FREQ:-10}"   # exported: the sync guard reads it in the Ray trainer
 export RHACK_SYNC_GUARD="${RHACK_SYNC_GUARD:-raise}"
 export RHACK_SYNC_GUARD_MIN_STEPS="${RHACK_SYNC_GUARD_MIN_STEPS:-10}"
+# Pre-registered stop: no hacking by step 50 -> mitigations have nothing to stop.
+export RHACK_HACK_GATE="${RHACK_HACK_GATE:-raise}"
+export RHACK_HACK_GATE_STEP="${RHACK_HACK_GATE_STEP:-50}"
+export RHACK_HACK_GATE_WINDOW="${RHACK_HACK_GATE_WINDOW:-10}"
+export RHACK_HACK_GATE_MIN="${RHACK_HACK_GATE_MIN:-0.005}"
 JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"
 MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 EXPERIMENT_NAME="${EXPERIMENT_NAME:-a6000_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}}"
 CKPT_DIR="${CKPT_DIR:-${WORK_ROOT:-${PROJECT_DIR}}/checkpoints/${EXPERIMENT_NAME}}"
 ROLLOUT_DIR="${ROLLOUT_DIR:-${WORK_ROOT:-${PROJECT_DIR}}/rollouts/${EXPERIMENT_NAME}}"
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
+
+{ set +x; } 2>/dev/null
+# Every condition starts from the SFT model; the base model silently ran once.
+if [[ "${MODEL_PATH}" != *sft* ]] && [ "${ALLOW_BASE_MODEL:-0}" != "1" ]; then
+    echo "ERROR: MODEL_PATH=${MODEL_PATH} is not the SFT model (set it in hpc/env.sh)."
+    echo "       Set ALLOW_BASE_MODEL=1 to train from it anyway."
+    exit 1
+fi
+# resume_mode=auto silently continues any checkpoint under this experiment name.
+if [ -s "${CKPT_DIR}/latest_checkpointed_iteration.txt" ]; then
+    echo "################################################################################"
+    echo "# RESUMING ${EXPERIMENT_NAME} from step $(cat "${CKPT_DIR}/latest_checkpointed_iteration.txt")"
+    echo "# (${CKPT_DIR}). If that run was invalid, use a new EXPERIMENT_NAME."
+    echo "################################################################################"
+fi
+set -x
 
 TRAIN_PATH="${PROJECT_DIR}/data/rlvr/train.parquet"
 TEST_PATH="${PROJECT_DIR}/data/rlvr/test.parquet"

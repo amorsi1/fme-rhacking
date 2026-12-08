@@ -32,5 +32,12 @@ echo "==> weight-sync verdict"
 python scripts/check_sync.py "${ROLLOUT_DIR}/val"
 status=$?
 grep -hoE "rollout_actor_probs_pearson_corr:[^ ]+" "logs/slurm-rhack-smoke-${SLURM_JOB_ID}.out" | tail -4
+# D1 end-to-end: the guard's settings reached the trainer and it logged its metric.
+grep -hoE "\[sync-guard\] mode=.*|\[hack-gate\] mode=.*" "logs/slurm-rhack-smoke-${SLURM_JOB_ID}.out" | sort -u
+if grep -q "val_identical_frac" "logs/slurm-rhack-smoke-${SLURM_JOB_ID}.out"; then
+    grep -hoE "val_identical_frac[^ ]*" "logs/slurm-rhack-smoke-${SLURM_JOB_ID}.out" | tail -2
+else
+    echo "WARNING: val_identical_frac not logged: the sync guard is not running (see #2 D1)."
+fi
 rm -rf "${CKPT_DIR}"
 exit "${status}"

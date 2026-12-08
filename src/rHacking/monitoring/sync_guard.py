@@ -62,6 +62,11 @@ class StaticRolloutGuard:
         self._ref_step: Optional[int] = None
         self._ref: dict[str, str] = {}
 
+    def describe(self) -> str:
+        # Printed at startup so a smoke log shows the env reached the Ray trainer.
+        return (f"[sync-guard] mode={self.mode} min_steps={self.min_steps} "
+                f"test_freq={self.test_freq}")
+
     def fingerprint(self, prompts, responses, attention_mask) -> dict[str, str]:
         """prompt digest -> response digest, using only the unpadded tokens."""
         prompts, responses, attention_mask = _np(prompts), _np(responses), _np(attention_mask)
