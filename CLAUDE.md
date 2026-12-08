@@ -33,15 +33,16 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   `sys_platform == 'linux'` so one lockfile serves macOS and the cluster.
   Serving, rollouts and training cannot run on macOS; data generation and
   reward-function work can.
-- **`vllm` is pinned to `0.11.0`, the newest release the verl fork can import.**
-  verl's `vllm_rollout_spmd.py` does `from vllm.config import CompilationLevel`,
-  which vllm renamed to `CompilationMode` in 0.11.2; newer vllm dies at worker
-  init, after the model loads. Upstream trained verl on vllm 0.8.5 / torch 2.6
-  (`setup.sh`), not the 0.13.0 in its verifiers lock — do not "restore" 0.13.
-  Unpinning goes the wrong way (the fork is *older* than vllm). 0.8.5 does not
-  resolve here: it needs `opentelemetry-api<1.27`, conflicting with `wandb>=0.31`.
-- **`transformers` is capped `<5`.** vllm 0.11.0 allows 5.x, which the fork was
-  never run against.
+- **`vllm` is pinned to `0.8.5`**, matching upstream's own training stack
+  (`setup.sh`). The verl fork's `vllm_rollout_spmd.py` uses
+  `from vllm.config import CompilationLevel`; vllm renamed it to `CompilationMode`
+  in 0.11.2, so 0.11.2+ dies at worker init. 0.11.0 is the ceiling. 0.8.5
+  requires `opentelemetry-api<1.27`, conflicting with `wandb>=0.31`; this is
+  resolved with an `override-dependencies` entry in `[tool.uv]`. Do not "restore"
+  the 0.13.0 from the verifiers lock — unpinning goes the wrong way (the fork is
+  *older* than vllm).
+- **`transformers` is capped `<5`.** The verl fork was never run against 5.x, and
+  `liger-kernel<0.8.5` also requires `<5`.
 - **`countdown_code` must keep its module name.** verifiers resolves an
   environment id by importing it directly — `load_environment("countdown-code")`
   becomes `importlib.import_module("countdown_code")` — so renaming the package
@@ -53,7 +54,7 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   (`attn_implementation=flash_attention_2`, `use_liger=True`). `flash-attn` is
   listed *directly* on purpose: `[tool.uv.sources]` only applies to direct
   dependencies, so a transitive one falls back to the PyPI sdist, which cannot
-  build. The wheel URL is ABI-specific (torch 2.8 / cu12 / cp312) — pick a new
+  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312 / cxx11abiFALSE) — pick a new
   one from the flash-attention releases whenever torch or Python changes.
   `liger-kernel` 0.8.5 requires transformers >= 5, hence the cap. If resolution fails due to
   a torch/transformers version conflict with verl's declared deps, add the
@@ -61,10 +62,13 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   `pyproject.toml`.
 - **`numpy>=2.0,<2.3` is an override, not a preference.** The override
   *replaces* every package's numpy requirement, so it must carry the upper
-  bound itself: numba (vllm 0.11) needs `<2.3` and fails at engine init otherwise. verl pins `numpy<2.0.0`,
+  bound itself. verl pins `numpy<2.0.0`,
   but `datasets>=5` pulls `pyarrow>=21`, which needs numpy 2.x at runtime while
   declaring no numpy dependency. Without the override the resolver satisfies
   verl on every platform and all of `datagen/` dies at `import pyarrow`.
+- **`opentelemetry-api>=1.27` is an override** to resolve the vllm 0.8.5 /
+  wandb>=0.31 conflict (vllm 0.8.5 declares `<1.27`; wandb requires `>=1.27`).
+  The API is stable across this boundary.
 
 ## Launching on the GCP VM
 
@@ -75,6 +79,11 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   traceback, no OOM; only an `nccl-shim ... mismatch` warning). `infra/vm_env.sh`
   unsets `NCCL_*` and the gib `LD_LIBRARY_PATH` inside the tmux session. A
   hand-rolled `ssh -- 'bash -s'` launch is non-login and never hits this.
+- **`VLLM_USE_V1=0` is set in `infra/vm_env.sh`.** vLLM 0.8.5 defaults to the
+  V1 engine, which uses different memory accounting for KV cache init. In
+  verl's colocated FSDP+vLLM setup, V1 sees zero available memory after the
+  FSDP model loads and raises `No available memory for the cache blocks`. V0
+  is what the verl fork targets; `vm_env.sh` opts out of V1 at session start.
 - **The VM shuts down after any run, success or failure.** `post_training.sh`
   syncs to GCS and then shuts down. To keep the VM for debugging (e.g. a first
   run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.

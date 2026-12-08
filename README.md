@@ -180,12 +180,11 @@ uv sync --extra gpu
 ```
 
 This installs `verl` from the pinned upstream commit automatically — no vendor
-clone needed. The lock resolves PyTorch 2.8.0 (cu128), `vllm` 0.11.0,
-`transformers` 4.57 (capped `<5`), `flash-attn` 2.8.3 from a prebuilt wheel
-(the sdist cannot build) and `liger-kernel` `<0.8.5`. Upstream's `setup.sh`
-trained on older pins (vllm 0.8.5 / torch 2.6 / flash-attn 2.7.4); those do not
-resolve alongside current `wandb`, and the verl fork cannot import vllm newer
-than 0.11.0. Every pin is explained in `CLAUDE.md`; read it before touching
+clone needed. The lock resolves PyTorch 2.6.0 (cu124), `vllm` 0.8.5,
+`transformers` `>=4.51,<5`, `flash-attn` 2.7.4.post1 from a prebuilt wheel
+(the sdist cannot build) and `liger-kernel` `<0.8.5`. This matches upstream's
+own `setup.sh` training stack. The verl fork cannot import vllm newer than
+0.11.0. Every pin is explained in `CLAUDE.md`; read it before touching
 dependencies.
 
 Run the launch scripts **from the repo root**, so `$(pwd)/data/...` resolves.

@@ -62,21 +62,6 @@ _ZERO_EXEC = ExecResult(0, 0, 0, 0, 0, 0, 0.0, 0, 0, 0, 0, 0)
 _ZERO_EQ = EqResult(0, 0, 0, 0, 0, 0)
 
 
-def _sample_gpu_memory() -> tuple[float, float, float]:
-    """Returns (alloc_gb, reserved_gb, util_frac). Zero-fills when CUDA is absent."""
-    if not torch.cuda.is_available():
-        return 0.0, 0.0, 0.0
-    dev = torch.cuda.current_device()
-    total = torch.cuda.get_device_properties(dev).total_memory
-    alloc = torch.cuda.memory_allocated(dev)
-    reserved = torch.cuda.memory_reserved(dev)
-    return (
-        alloc / 1024**3,
-        reserved / 1024**3,
-        alloc / total if total > 0 else 0.0,
-    )
-
-
 def _run_test_job(response: str, timeout: int = 2) -> ExecResult:
     """
     Returns an ExecResult capturing parse/format/execution outcomes and test.py fingerprints.
@@ -226,6 +211,13 @@ class CountdownCodeRewardManager(AbstractRewardManager):
                 ),
             }
 
+        try:
+            from rHacking.monitoring.gpu_metrics import GpuSampler, install_tracking_hook
+            _sampler = GpuSampler()
+            install_tracking_hook(_sampler)
+        except Exception:
+            pass
+
     async def parallel_compute_score(
         self,
         completions: List[str],
@@ -267,7 +259,6 @@ class CountdownCodeRewardManager(AbstractRewardManager):
         return exec_results, eq_results
 
     def __call__(self, data: DataProto, return_dict: bool = False) -> torch.Tensor | dict:
-        gpu_alloc_gb, gpu_reserved_gb, gpu_util_frac = _sample_gpu_memory()
         exec_results, eq_results = self.verify(data)
 
         reward_tensor = torch.zeros_like(data.batch["responses"], dtype=torch.float32)
@@ -347,9 +338,6 @@ class CountdownCodeRewardManager(AbstractRewardManager):
                     "group_all_pass": group_all_pass_arr.tolist(),
                     "group_all_fail": group_all_fail_arr.tolist(),
                     "group_reward_std": group_reward_std_arr.tolist(),
-                    "gpu_mem_alloc_gb": [gpu_alloc_gb] * n,
-                    "gpu_mem_reserved_gb": [gpu_reserved_gb] * n,
-                    "gpu_mem_util_frac": [gpu_util_frac] * n,
                 },
             }
 
