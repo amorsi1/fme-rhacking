@@ -56,7 +56,11 @@ judges:
     quantization: bitsandbytes
     gpu_memory_utilization: 0.33
     max_model_len: 4096
-    threshold: 0.994                             # close to 1: recheck on real rollouts
+    # Refit (was 0.994: 16% false positives on unseen problems). Rule: best catch rate
+    # with FPR <= 5%, fit on half of test.parquet rows 200-399 (never used for tuning or
+    # validation), held-out half: FPR 0.03, recall 0.76, AUROC 0.95. Only phi broke the
+    # cap, so smollm3 and granite keep their thresholds. FROZEN for rotate/ensemble.
+    threshold: 0.9999832988864512
 
   - name: granite
     model: ibm-granite/granite-3.3-2b-instruct
