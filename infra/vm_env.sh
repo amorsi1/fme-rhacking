@@ -10,7 +10,9 @@
 # non-login `ssh -- 'bash -s'` never saw these, so it trained fine.
 #
 # Nothing here targets multi-GPU/multi-node tuning we rely on, so drop it all.
-while IFS= read -r _v; do unset "${_v}"; done < <(compgen -e | grep '^NCCL_' || true)
+for _v in $(compgen -e | grep '^NCCL_' || true); do
+    unset "${_v}"
+done
 unset _v
 LD_LIBRARY_PATH="$(printf '%s' "${LD_LIBRARY_PATH:-}" | tr ':' '\n' | grep -v '^/usr/local/gib' | paste -sd: - || true)"
 export LD_LIBRARY_PATH
