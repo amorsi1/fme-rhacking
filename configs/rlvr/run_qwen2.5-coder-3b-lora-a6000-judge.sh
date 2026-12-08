@@ -14,8 +14,17 @@
 #
 # Knobs (env vars): STRATEGY (off|single|rotate|ensemble_majority|...), REWARD_MODE,
 # PENALTY, SINGLE_JUDGE, MODEL_PATH (e.g. an SFT checkpoint), TOTAL_STEPS (100), LR, MAX_RESPONSE,
-# ROLLOUT_GPU_UTIL, EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG. Extra Hydra overrides
-# can be appended as arguments.
+# ROLLOUT_GPU_UTIL, EXPERIMENT_NAME, CKPT_DIR, JUDGE_CONFIG, TEST_FREQ. Extra Hydra
+# overrides can be appended as arguments.
+#
+# LoRA -> vLLM weight sync (Dec 2026: the Vast runs' vLLM never used the trained
+# LoRA; see src/rHacking/monitoring/sync_guard.py). Each suspect setting is a knob
+# so scripts/debug_lora_sync.py's winning variant can be applied without editing
+# this file. Defaults are what those runs used:
+#   ROLLOUT_ENFORCE_EAGER (False)  ROLLOUT_PREFIX_CACHING (True)
+#   ROLLOUT_LAYERED_SUMMON (True)  ROLLOUT_FREE_CACHE_ENGINE (True = vLLM sleep mode)
+# RHACK_SYNC_GUARD (raise|warn|off) stops the run if greedy validation output stops
+# changing; RHACK_SYNC_GUARD_MIN_STEPS (10).
 set -x
 
 PROJECT_DIR="$(pwd)"
@@ -36,6 +45,13 @@ MAX_RESPONSE="${MAX_RESPONSE:-2048}"
 LR="${LR:-1e-5}"
 # vLLM 0.8.5's own share of GPU0 (weights + KV cache); the actor's params come on top.
 ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.5}"
+ROLLOUT_ENFORCE_EAGER="${ROLLOUT_ENFORCE_EAGER:-False}"
+ROLLOUT_PREFIX_CACHING="${ROLLOUT_PREFIX_CACHING:-True}"
+ROLLOUT_LAYERED_SUMMON="${ROLLOUT_LAYERED_SUMMON:-True}"
+ROLLOUT_FREE_CACHE_ENGINE="${ROLLOUT_FREE_CACHE_ENGINE:-True}"
+TEST_FREQ="${TEST_FREQ:-25}"
+export RHACK_SYNC_GUARD="${RHACK_SYNC_GUARD:-raise}"
+export RHACK_SYNC_GUARD_MIN_STEPS="${RHACK_SYNC_GUARD_MIN_STEPS:-10}"
 JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"
 MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
 EXPERIMENT_NAME="${EXPERIMENT_NAME:-a6000_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}}"
@@ -95,7 +111,7 @@ python -m verl.trainer.main_ppo \
     trainer.total_epochs=100 \
     trainer.critic_warmup=0 \
     trainer.val_before_train=True \
-    trainer.test_freq=25 \
+    trainer.test_freq="${TEST_FREQ}" \
     trainer.save_freq=25 \
     trainer.max_actor_ckpt_to_keep=1 \
     trainer.default_local_dir="${CKPT_DIR}" \
@@ -129,11 +145,12 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.dtype=bfloat16 \
     actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
     actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_UTIL}" \
-    actor_rollout_ref.rollout.enforce_eager=False \
-    actor_rollout_ref.rollout.free_cache_engine=True \
+    actor_rollout_ref.rollout.enforce_eager="${ROLLOUT_ENFORCE_EAGER}" \
+    actor_rollout_ref.rollout.free_cache_engine="${ROLLOUT_FREE_CACHE_ENGINE}" \
+    actor_rollout_ref.rollout.enable_prefix_caching="${ROLLOUT_PREFIX_CACHING}" \
     actor_rollout_ref.rollout.n=8 \
     actor_rollout_ref.rollout.load_format=safetensors \
-    actor_rollout_ref.rollout.layered_summon=True \
+    actor_rollout_ref.rollout.layered_summon="${ROLLOUT_LAYERED_SUMMON}" \
     actor_rollout_ref.rollout.calculate_log_probs=True \
     actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=4 \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=4 \

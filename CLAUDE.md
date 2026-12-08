@@ -270,6 +270,28 @@ broadcast to all n batch samples so verl's `np.mean` emits the correct per-step
 value as `critic/rewards/gpu_mem_*`. Zeroed automatically when CUDA is absent
 (macOS dev), so no code path change is needed between dev and cluster.
 
+## LoRA weight sync: check before every full run
+
+In the Dec 2026 Vast runs (baseline + rotation, 100 steps each) **vLLM never used
+the trained LoRA**: greedy validation output was byte-identical at steps 0-100,
+`training/rollout_actor_probs_pearson_corr` fell 1.0 -> 0.2, and the actor trained
+off-policy on samples from the frozen SFT model until it went unstable. Both runs
+are invalid as mitigation tests. The pinned verl fork syncs LoRA through
+`fsdp_workers.rollout_mode()` -> `collect_lora_params` -> `vLLMRollout.update_weights`
+(add_lora with a `TensorLoRARequest`), *not* `FSDPVLLMShardingManager`.
+
+- `bash hpc/submit.sh synctest` (`scripts/debug_lora_sync.py`): 1-GPU replica of that
+  path, outside Ray. Says whether the fault is collection (stage A) or vLLM (stage B)
+  and which setting fixes it.
+- Each suspect setting is an env knob in the A6000 launch script, defaults unchanged:
+  `ROLLOUT_ENFORCE_EAGER`, `ROLLOUT_PREFIX_CACHING`, `ROLLOUT_LAYERED_SUMMON`,
+  `ROLLOUT_FREE_CACHE_ENGINE`.
+- `bash hpc/submit.sh smoke`: real 4-step baseline, validation every 2 steps;
+  `scripts/check_sync.py` must print PASS before any full run.
+- The reward manager carries `StaticRolloutGuard` (`rHacking/monitoring/sync_guard.py`):
+  it raises if greedy validation is byte-identical after >= 10 training steps
+  (`RHACK_SYNC_GUARD=raise|warn|off`). It logs `val_identical_frac`.
+
 ## LLM-judge mitigations (Kaggle 2x T4)
 
 `src/rHacking/judges/` + `reward_managers/countdown_code_judge.py` (registered
