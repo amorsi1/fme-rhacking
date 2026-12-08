@@ -283,14 +283,18 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
 - `bash hpc/submit.sh synctest` (`scripts/debug_lora_sync.py`): 1-GPU replica of that
   path, outside Ray. Says whether the fault is collection (stage A) or vLLM (stage B)
   and which setting fixes it.
-- Each suspect setting is an env knob in the A6000 launch script, defaults unchanged:
-  `ROLLOUT_ENFORCE_EAGER`, `ROLLOUT_PREFIX_CACHING`, `ROLLOUT_LAYERED_SUMMON`,
-  `ROLLOUT_FREE_CACHE_ENGINE`.
+- Each suspect setting is an env knob in the A6000 launch script:
+  `ROLLOUT_ENFORCE_EAGER`, `ROLLOUT_PREFIX_CACHING`, `ROLLOUT_FREE_CACHE_ENGINE` (defaults
+  as the broken runs had them) and `ROLLOUT_LAYERED_SUMMON`, **now False** (was True,
+  inherited from upstream). It is the only sync-relevant setting that differs from the
+  teammates' LoRA runs, whose rollouts did change with training. Leading suspect; see
+  `ROOT_CAUSE_ANALYSIS.md`, the agent thread for this bug.
 - `bash hpc/submit.sh smoke`: real 4-step baseline, validation every 2 steps;
   `scripts/check_sync.py` must print PASS before any full run.
 - The reward manager carries `StaticRolloutGuard` (`rHacking/monitoring/sync_guard.py`):
   it raises if greedy validation is byte-identical after >= 10 training steps
-  (`RHACK_SYNC_GUARD=raise|warn|off`). It logs `val_identical_frac`.
+  (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
+  reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
 
 ## LLM-judge mitigations (Kaggle 2x T4)
 

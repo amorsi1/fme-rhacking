@@ -53,6 +53,12 @@ class StaticRolloutGuard:
         self.mode = (mode or os.environ.get("RHACK_SYNC_GUARD", "raise")).lower()
         self.min_steps = int(min_steps if min_steps is not None
                              else os.environ.get("RHACK_SYNC_GUARD_MIN_STEPS", "10"))
+        # verl does not pass global_steps to the validation reward fn: the batch it
+        # scores is dataloader batch ∪ rollout output, neither of which carries it
+        # (ray_trainer._validate). Fall back to counting validations: one call is one
+        # validation because data.val_batch_size is unset (whole val set, one batch).
+        self.test_freq = int(os.environ.get("TEST_FREQ", "25"))
+        self._n_calls = 0
         self._ref_step: Optional[int] = None
         self._ref: dict[str, str] = {}
 
@@ -68,8 +74,14 @@ class StaticRolloutGuard:
         return out
 
     def check(self, step: Optional[int], fp: dict[str, str]) -> Optional[float]:
-        """Compare with the reference validation; return the identical fraction or None."""
-        if self.mode == "off" or step is None or not fp:
+        """Compare with the reference validation; return the identical fraction or None.
+
+        step=None (what verl actually passes) -> estimated as n_previous_calls * TEST_FREQ.
+        """
+        k, self._n_calls = self._n_calls, self._n_calls + 1
+        if step is None:
+            step = k * self.test_freq
+        if self.mode == "off" or not fp:
             return None
         if self._ref_step is None:
             self._ref_step, self._ref = int(step), fp

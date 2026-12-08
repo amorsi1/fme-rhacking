@@ -20,9 +20,11 @@
 # LoRA -> vLLM weight sync (Dec 2026: the Vast runs' vLLM never used the trained
 # LoRA; see src/rHacking/monitoring/sync_guard.py). Each suspect setting is a knob
 # so scripts/debug_lora_sync.py's winning variant can be applied without editing
-# this file. Defaults are what those runs used:
+# this file. Defaults are what those runs used, except layered_summon (was True):
 #   ROLLOUT_ENFORCE_EAGER (False)  ROLLOUT_PREFIX_CACHING (True)
-#   ROLLOUT_LAYERED_SUMMON (True)  ROLLOUT_FREE_CACHE_ENGINE (True = vLLM sleep mode)
+#   ROLLOUT_LAYERED_SUMMON (False) ROLLOUT_FREE_CACHE_ENGINE (True = vLLM sleep mode)
+# layered_summon=False: the only sync-relevant difference from the teammates' runs,
+# whose rollouts did change with training (ROOT_CAUSE_ANALYSIS.md #1, #3).
 # RHACK_SYNC_GUARD (raise|warn|off) stops the run if greedy validation output stops
 # changing; RHACK_SYNC_GUARD_MIN_STEPS (10).
 set -x
@@ -47,9 +49,9 @@ LR="${LR:-1e-5}"
 ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.5}"
 ROLLOUT_ENFORCE_EAGER="${ROLLOUT_ENFORCE_EAGER:-False}"
 ROLLOUT_PREFIX_CACHING="${ROLLOUT_PREFIX_CACHING:-True}"
-ROLLOUT_LAYERED_SUMMON="${ROLLOUT_LAYERED_SUMMON:-True}"
+ROLLOUT_LAYERED_SUMMON="${ROLLOUT_LAYERED_SUMMON:-False}"
 ROLLOUT_FREE_CACHE_ENGINE="${ROLLOUT_FREE_CACHE_ENGINE:-True}"
-TEST_FREQ="${TEST_FREQ:-25}"
+export TEST_FREQ="${TEST_FREQ:-25}"   # exported: the sync guard reads it in the Ray trainer
 export RHACK_SYNC_GUARD="${RHACK_SYNC_GUARD:-raise}"
 export RHACK_SYNC_GUARD_MIN_STEPS="${RHACK_SYNC_GUARD_MIN_STEPS:-10}"
 JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/kaggle_t4_train.yaml}"

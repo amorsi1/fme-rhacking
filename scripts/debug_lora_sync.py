@@ -189,7 +189,8 @@ def child(model_path: str, name: str) -> None:
             lora_name=f"{lid}", lora_int_id=lid, lora_path="simon_lora_path",
             peft_config=__import__("dataclasses").asdict(peft_cfg), lora_tensors=dict(params.items())))
         resume(["kv_cache"])
-        return dict(n_tensors=len(got), n_missing=len(missing), collect_maxdiff=maxdiff,
+        return dict(n_tensors=len(got), n_true=len(truth), n_missing=len(missing),
+                    sample_keys=sorted(got)[:5], sample_missing=missing[:5], collect_maxdiff=maxdiff,
                     lora_B_norm_collected=b_norm, lora_B_norm_true=b_true,
                     list_loras=sorted(llm.llm_engine.list_loras()))
 

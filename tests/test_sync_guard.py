@@ -72,3 +72,21 @@ def test_reference_advances_after_each_judged_validation():
     g.check(25, _fp(g, seed=1, changed=32))      # changed: OK, becomes the reference
     with pytest.raises(WeightSyncError):
         g.check(50, _fp(g, seed=1, changed=32))  # frozen since step 25
+
+
+def test_missing_step_falls_back_to_counting_validations(monkeypatch):
+    """verl never passes global_steps to the val reward fn (Agent 2, D1)."""
+    monkeypatch.setenv("TEST_FREQ", "25")
+    g = StaticRolloutGuard(mode="raise", min_steps=10)
+    assert g.check(None, _fp(g, seed=0)) is None          # val before train, step 0
+    with pytest.raises(WeightSyncError, match="step 25"):
+        g.check(None, _fp(g, seed=0))                      # next validation, step 25
+
+
+def test_missing_step_with_small_test_freq_waits_for_min_steps(monkeypatch):
+    monkeypatch.setenv("TEST_FREQ", "2")
+    g = StaticRolloutGuard(mode="raise", min_steps=10)
+    for _ in range(5):                                     # steps 0, 2, 4, 6, 8: gap < 10
+        g.check(None, _fp(g, seed=0))
+    with pytest.raises(WeightSyncError):
+        g.check(None, _fp(g, seed=0))                      # step 10
