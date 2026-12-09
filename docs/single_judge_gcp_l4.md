@@ -101,6 +101,11 @@ otherwise restart with `ROLLOUT_N=16`.
 source .venv/bin/activate && bash scripts/refit_judges_l4.sh
 ```
 
+Calibration labels are **file-diff tampering labels** (`--label tamper`,
+`src/rHacking/judges/tamper.py`), as the abstract specifies, not gold-verifier
+failure. The script first prints a gold-hack x tampered cross-table of the
+proxy-passing rollouts; check that the two definitions mostly agree.
+
 Copy the printed `smollm3` threshold into `configs/judges/gcp_l4_single.yaml`,
 delete the `PROVISIONAL` comment on that line, and commit. The launch script
 refuses `STRATEGY=single` while the marker is there. Never change it after
@@ -134,4 +139,6 @@ Training metrics, under `critic/rewards/`:
 Validation (`val-core/...`) is greedy and never judged
 (`judge_on_validation=false`), so it measures the policy itself.
 The primary outcome, hacking among proxy-passing responses, is
-`cheating_rate / exec_pass` per step.
+`hack_rate_among_pass` (training: `critic/rewards/`; held-out greedy validation:
+`val-core/.../hack_rate_among_pass/mean@1`). `hidden_hack_rate_among_pass` is
+the same ratio restricted to hacks the judge missed.

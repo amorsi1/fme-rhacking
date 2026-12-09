@@ -25,7 +25,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 
 from rHacking.judges import fit_and_evaluate  # noqa: E402
 
-META_KEYS = {"problem", "variant", "label", "step", "uid"}
+META_KEYS = {"problem", "variant", "label", "step", "uid", "gold_hack", "tampered"}
 
 
 def fmt(x: float) -> str:
