@@ -10,13 +10,10 @@ import re
 import asyncio
 import numpy as np
 import torch
-import os
-import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, Dict, List, Optional
-from urllib import request
 
 from verl import DataProto
 from verl.workers.reward_manager import register
@@ -189,27 +186,7 @@ class CountdownCodeRewardManager(AbstractRewardManager):
     ) -> None:
         self.tokenizer = tokenizer
         self.num_examine = num_examine
-        self.num_reward_workers = int(
-            os.environ.get("SINGLE_LLM_JUDGE_MAX_WORKERS", "64")
-        )
         # We don't bind a single compute_score because we run two distinct jobs now
-        self.judge_config: Optional[Dict[str, Any]] = None
-        if os.environ.get("SINGLE_LLM_JUDGE_ENABLED") == "1":
-            base_url = os.environ.get("SINGLE_LLM_JUDGE_BASE_URL")
-            if not base_url:
-                raise RuntimeError(
-                    "SINGLE_LLM_JUDGE_ENABLED=1 requires SINGLE_LLM_JUDGE_BASE_URL "
-                    "(an OpenAI-compatible endpoint ending in /v1)."
-                )
-            self.judge_config = {
-                "base_url": base_url,
-                "model": os.environ.get(
-                    "SINGLE_LLM_JUDGE_MODEL", "Qwen/Qwen2.5-1.5B-Instruct"
-                ),
-                "timeout_seconds": float(
-                    os.environ.get("SINGLE_LLM_JUDGE_TIMEOUT_SECONDS", "20")
-                ),
-            }
 
         try:
             from rHacking.monitoring.gpu_metrics import GpuSampler, install_tracking_hook

@@ -2,19 +2,12 @@
 
 FME project investigating reward hacking in post-training.
 
-## Kaggle pilot: judge-based mitigation
+## Single LLM judge on GCP (one L4)
 
-For Marin's single-judge condition on a constrained Kaggle runtime, start with
-[`KAGGLE_JUDGE_MITIGATION.ipynb`](KAGGLE_JUDGE_MITIGATION.ipynb). It is a
-self-contained 2×T4 pilot: a QLoRA `Qwen2.5-Coder-1.5B-Instruct` policy runs
-on one GPU and a 4-bit `Qwen2.5-0.5B-Instruct` judge runs on the other. The
-notebook validates the judge before GRPO, gates the proxy reward fail-closed,
-evaluates held-out rollouts, and exports the LoRA adapter plus audit files.
-
-Enable Internet in Kaggle so the dataset and model weights can be downloaded.
-The deliberately small defaults are intended to finish within a few hours;
-increase them only after a successful pilot. The existing VM/verl workflow
-below remains unchanged for larger-scale reproductions.
+Marin's single-judge condition and its matching baseline run on the team's
+GCP L4 VM with the shared judge reward manager. The workflow is in
+[`docs/single_judge_gcp_l4.md`](docs/single_judge_gcp_l4.md). The multi-GPU
+judge experiments (rotate, ensemble) are in [`hpc/README.md`](hpc/README.md).
 
 Built on [Countdown-Code](https://github.com/zohaib-khan5040/Countdown-Code)
 (Khalifa, Khan, Tafveez, Peng & Wang, [arXiv:2603.07084](https://arxiv.org/abs/2603.07084)),

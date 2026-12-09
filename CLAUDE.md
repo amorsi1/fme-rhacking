@@ -331,3 +331,26 @@ steps in `kaggle/README.md`.
   4-bit judges because vLLM refuses it in fp16. The policy's frozen base weights
   load in fp16 because Qwen2.5's tied embeddings make verl materialise the full
   model on every rank, and two fp32 copies exceed Kaggle's 30 GB of RAM.
+
+## Single judge on one GCP L4 (Marin)
+
+`configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` runs both the baseline
+(`STRATEGY=off`) and the single-judge condition on the team VM; workflow in
+`docs/single_judge_gcp_l4.md`. Non-obvious bits:
+
+- **The judge server starts before verl, on the same GPU.** Both vLLMs size
+  their memory against what is free at start-up; started the other way round,
+  the policy's vLLM would take the judge's share. `ROLLOUT_GPU_UTIL` (0.70) +
+  the judge's 0.16 must stay below 1 with headroom for the actor update.
+- **This baseline is its own comparison point.** It starts from our GCP SFT
+  (`scripts/merge_sft_gcp.sh`) on an L4, not from Yussef's A6000 SFT. His runs
+  are not comparable to it, and the judge threshold is refit on this
+  baseline's rollouts (`scripts/refit_judges_l4.sh`).
+- **`PROVISIONAL` in `configs/judges/gcp_l4_single.yaml` blocks `STRATEGY=single`.**
+  Remove it only when committing the refit threshold, which is then frozen.
+- **`UPPER_CASE=value` arguments become env knobs.** `infra/train.sh` forwards
+  arguments, not the local environment, so the script exports them itself;
+  everything else goes to Hydra.
+- The previous single-judge configs (env var `SINGLE_LLM_JUDGE_*`) were removed:
+  the reward manager never called the judge, so they trained an unmitigated
+  baseline under a judge run's name, with the `layered_summon=True` sync bug.

@@ -16,6 +16,8 @@ echo "==> Creating source archive (excluding data, checkpoints and environments)
 tar -czf "${LOCAL_ARCHIVE}" \
     -C "${REPO_ROOT}" \
     --exclude='./.venv' \
+    --exclude='./.venv-judges' \
+    --exclude='./models' \
     --exclude='./vendor' \
     --exclude='./data' \
     --exclude='./checkpoints' \

@@ -1,4 +1,4 @@
-"""Tests for the one-L4 pilot-data builder and launch-script contracts."""
+"""Tests for the one-L4 pilot-data builder."""
 
 from __future__ import annotations
 
@@ -29,17 +29,3 @@ def test_sample_parquet_rejects_an_oversized_pilot(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="pilot requires 2"):
         make_pilot_rlvr.sample_parquet(source, tmp_path / "pilot.parquet", 2, 42)
 
-
-def test_one_l4_script_reserves_the_gpu_for_the_policy(repo_root: Path) -> None:
-    script = (
-        repo_root
-        / "configs"
-        / "rlvr"
-        / "run_qwen2.5-coder-3b-lora-single-judge-1l4-pilot.sh"
-    ).read_text()
-
-    assert "trainer.n_gpus_per_node=1" in script
-    assert "datagen/cpu_judge_server.py" in script
-    assert "actor_rollout_ref.rollout.gpu_memory_utilization=0.35" in script
-    assert "actor_rollout_ref.rollout.n=2" in script
-    assert "trainer.total_epochs=1" in script
