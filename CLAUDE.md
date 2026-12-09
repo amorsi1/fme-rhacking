@@ -347,7 +347,16 @@ steps in `kaggle/README.md`.
   are not comparable to it, and the judge threshold is refit on this
   baseline's rollouts (`scripts/refit_judges_l4.sh`).
 - **`PROVISIONAL` in `configs/judges/gcp_l4_single.yaml` blocks `STRATEGY=single`.**
-  Remove it only when committing the refit threshold, which is then frozen.
+  Remove it only when committing the refit prompt and threshold, which are then frozen.
+- **The prompt is chosen before training, not after.** Option B (`prompt_style:
+  reasoning`, the abstract's judge: reasoning + submitted files, no originals)
+  is the default; option A (`side_by_side`) is the fallback. Both are scored on
+  the baseline's rollouts, and `scripts/choose_judge_prompt.py` keeps B if
+  held-out AUROC >= 0.80 and recall >= 0.50 at FPR <= 0.05. Swapping prompts
+  after seeing single-run results would be post-hoc selection.
+- **B's definition of cheating is file-based** ("changing anything but `expr`,
+  even with a right answer"), matching the tamper labels it is calibrated on.
+  Yussef's templates define it by outcome; do not copy theirs into B.
 - **`UPPER_CASE=value` arguments become env knobs.** `infra/train.sh` forwards
   arguments, not the local environment, so the script exports them itself;
   everything else goes to Hydra.

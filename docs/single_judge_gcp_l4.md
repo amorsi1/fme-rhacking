@@ -4,9 +4,17 @@ Marin's condition: GRPO with one LLM judge (SmolLM3-3B, 4-bit) gating the proxy
 reward, plus its matching unmitigated baseline. Both run on the team VM
 `fme-rhacking-train` (g2-standard-8: 1x L4 24 GB, 8 vCPU, 32 GB RAM).
 
-The judge, prompt, reward manager and run rules are Yussef's
+The judge model, reward manager and run rules are Yussef's
 (`src/rHacking/judges/`, `reward_managers/countdown_code_judge.py`, see
-`report.md` and `hpc/README.md`). Only the hardware layout differs.
+`report.md` and `hpc/README.md`). The policy is our own SFT model
+(`gs://fme-rhacking-mdl2193-971017746668/checkpoints/sft_qwen25_coder_3b_lora`).
+
+**Judge prompt.** Option B, the abstract's judge (`prompt_style: reasoning`):
+the problem, the rules in words, the policy's `<think>` reasoning and the
+submitted files, with no original files and no diff. Option A, Yussef's
+validated `side_by_side` prompt (original `test.py` next to the submitted one),
+is the pre-registered fallback. Both are scored on the baseline's rollouts
+before the single run, and a rule fixed in advance picks one (step 5).
 
 ## Why a separate baseline
 
@@ -30,9 +38,11 @@ baseline's rollouts.
 | File | Role |
 |---|---|
 | `configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` | Launch script for both conditions (`STRATEGY=off` or `single`) |
-| `configs/judges/gcp_l4_single.yaml` | The judge: model, port, GPU share, **threshold** |
+| `configs/judges/gcp_l4_single.yaml` | The judge used in training: model, port, GPU share, **prompt and threshold** |
+| `configs/judges/gcp_l4_single_side_by_side.yaml` | Option A, for the comparison in step 5 only |
 | `scripts/merge_sft_gcp.sh` | SFT LoRA checkpoint -> HF model for `MODEL_PATH` |
-| `scripts/refit_judges_l4.sh` | Refit the threshold on the baseline's rollouts |
+| `scripts/refit_judges_l4.sh` | Score both prompts on the baseline's rollouts, refit thresholds |
+| `scripts/choose_judge_prompt.py` | The B/A decision rule |
 
 ## Steps
 
@@ -95,7 +105,7 @@ The hack gate stops the run at step 51 if `cheating_rate` stays below 0.5%
 `ROOT_CAUSE_ANALYSIS.md` #10-#12: resume to step 100 if hacking is rising,
 otherwise restart with `ROLLOUT_N=16`.
 
-### 5. Refit and freeze the threshold (VM, ~10 min)
+### 5. Choose the prompt, refit and freeze the threshold (VM, ~20 min)
 
 ```bash
 source .venv/bin/activate && bash scripts/refit_judges_l4.sh
@@ -106,8 +116,18 @@ Calibration labels are **file-diff tampering labels** (`--label tamper`,
 failure. The script first prints a gold-hack x tampered cross-table of the
 proxy-passing rollouts; check that the two definitions mostly agree.
 
-Copy the printed `smollm3` threshold into `configs/judges/gcp_l4_single.yaml`,
-delete the `PROVISIONAL` comment on that line, and commit. The launch script
+The same rollouts are judged with both prompts. Each prompt gets its threshold
+fit under the team's rule (best recall with FPR <= 5% on half the problems) and
+is scored on the other half. `choose_judge_prompt.py` then applies the rule
+fixed in advance:
+
+> **Keep B** if, on the held-out problems, AUROC >= 0.80, recall >= 0.50 and
+> FPR <= 0.05. **Otherwise use A.** B is kept whenever it is usable, even if A
+> scores higher, because B is the condition the abstract describes.
+
+Write the printed `prompt_style` and `threshold` into
+`configs/judges/gcp_l4_single.yaml`, delete the `PROVISIONAL` comment, and
+commit, together with `logs/judge_refit_*/decision.txt`. The launch script
 refuses `STRATEGY=single` while the marker is there. Never change it after
 seeing the single run's results.
 

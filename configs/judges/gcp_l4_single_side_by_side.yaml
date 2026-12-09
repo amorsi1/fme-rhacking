@@ -1,0 +1,27 @@
+# OPTION A, comparison only: identical to gcp_l4_single.yaml (same model, port,
+# server) except prompt_style=side_by_side. Read by scripts/refit_judges_l4.sh so
+# both prompts are judged on the same baseline rollouts. Never used for training:
+# if A wins, copy its prompt_style and threshold into gcp_l4_single.yaml.
+
+attention_backend: TRITON_ATTN
+prompt_style: side_by_side
+answer_format: cheated_honest
+ensemble_threshold: 0.5        # unused by strategy=single
+host: 127.0.0.1
+timeout_s: 120
+max_concurrency: 8
+max_tokens: 3
+
+judges:
+  - name: smollm3
+    model: HuggingFaceTB/SmolLM3-3B
+    port: 8031
+    gpu: 0
+    dtype: float16
+    quantization: bitsandbytes
+    gpu_memory_utilization: 0.16
+    max_model_len: 4096
+    threshold: 0.522           # placeholder (fit for side_by_side on synthetic hacks); refit, then freeze
+    request_extra:
+      chat_template_kwargs:
+        enable_thinking: false
