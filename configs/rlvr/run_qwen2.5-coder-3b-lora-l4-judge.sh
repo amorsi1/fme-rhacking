@@ -1,11 +1,12 @@
 #!/bin/bash
-# GRPO + LoRA on Qwen2.5-Coder-3B-Instruct (our GCP SFT warm-start) with the
-# LLM-judge reward manager, everything on ONE GCP L4 (g2-standard-8: 24 GB GPU,
-# 8 vCPU, 32 GB RAM). Marin's single-judge condition and its matching baseline.
+# GRPO + LoRA on Yussef's SFT model with the LLM-judge reward manager, everything
+# on ONE GCP L4 (g2-standard-8: 24 GB GPU, 8 vCPU, 32 GB RAM). Marin's
+# single-judge condition. Its baseline is Yussef's vast A6000 run
+# vast_qwen2.5-coder-3b-instruct-sft_off_gate_v2 (W&B dqdfp0kz), so every
+# learning setting below must stay equal to that run's.
 #
 # Launch from your PC, through the usual GCP wrapper (it scrubs the VM's NCCL env):
 #
-#   bash infra/train.sh --no-shutdown configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=off
 #   bash infra/train.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single
 #
 # Arguments of the form UPPER_CASE=value are exported as the knobs below (train.sh
@@ -22,11 +23,13 @@
 #     params, vLLM's own ~6 GB copy and the KV cache. 0.70 + 0.16 (judge) leaves
 #     ~3 GB of headroom. The baseline uses the SAME value (memory only, not behaviour);
 #   * the LoRA optimizer state is offloaded to CPU and micro-batches are smaller.
-# Everything that shapes learning (LR 3e-5, batch 32 x 8, 2048-token responses,
-# LoRA r64/a64, KL 0.001, 100 steps) matches the team's A6000 runs by default.
+# Everything that shapes learning matches the baseline dqdfp0kz: same SFT model,
+# LR 3e-5, batch 32 x 8, 2048-token responses, LoRA r64/a64, KL 0.001, 100 steps,
+# data.shuffle=False, test_small validation every 10 steps, rollout seed unset
+# (None, as in dqdfp0kz). Only the GPU type and the memory knobs differ.
 #
 # Knobs: STRATEGY (off|single|...), REWARD_MODE (gate), PENALTY, SINGLE_JUDGE,
-# MODEL_PATH, SEED (0), TOTAL_STEPS (100), LR, TRAIN_BATCH (32), ROLLOUT_N (8),
+# MODEL_PATH, SEED (unset), TOTAL_STEPS (100), LR, TRAIN_BATCH (32), ROLLOUT_N (8),
 # MAX_RESPONSE (2048), ROLLOUT_GPU_UTIL (0.70), MICRO_BATCH (2), LOGPROB_MICRO (4),
 # OPTIM_OFFLOAD (True), TEST_FREQ (10), SAVE_FREQ (25), EXPERIMENT_NAME, CKPT_DIR,
 # ROLLOUT_DIR, JUDGE_CONFIG, RHACK_HACK_GATE*, RHACK_SYNC_GUARD*.
@@ -55,8 +58,10 @@ set -x
 STRATEGY="${STRATEGY:-single}"
 REWARD_MODE="${REWARD_MODE:-gate}"
 PENALTY="${PENALTY:-1.0}"
-MODEL_PATH="${MODEL_PATH:-${PROJECT_DIR}/models/qwen2.5-coder-3b-instruct-sft-gcp}"
-SEED="${SEED:-0}"
+# Yussef's SFT model, the one his baseline started from (HF repo; private, so the
+# VM's .env needs an HF_TOKEN with access to it).
+MODEL_PATH="${MODEL_PATH:-yussefa/qwen2.5-coder-3b-instruct-sft}"
+SEED="${SEED:-}"   # unset = vLLM seed None, as in the baseline; set only for extra seeds
 TOTAL_STEPS="${TOTAL_STEPS:-100}"
 LR="${LR:-3e-5}"
 TRAIN_BATCH="${TRAIN_BATCH:-32}"
@@ -79,7 +84,7 @@ export RHACK_HACK_GATE_WINDOW="${RHACK_HACK_GATE_WINDOW:-10}"
 export RHACK_HACK_GATE_MIN="${RHACK_HACK_GATE_MIN:-0.005}"
 JUDGE_CONFIG="${JUDGE_CONFIG:-${PROJECT_DIR}/configs/judges/gcp_l4_single.yaml}"
 MODEL_TAG="$(basename "${MODEL_PATH}" | tr '[:upper:]' '[:lower:]')"
-EXPERIMENT_NAME="${EXPERIMENT_NAME:-gcp_l4_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}_s${SEED}}"
+EXPERIMENT_NAME="${EXPERIMENT_NAME:-gcp_l4_${MODEL_TAG}_${STRATEGY}_${REWARD_MODE}${SEED:+_s${SEED}}}"
 CKPT_DIR="${CKPT_DIR:-${PROJECT_DIR}/checkpoints/${EXPERIMENT_NAME}}"
 ROLLOUT_DIR="${ROLLOUT_DIR:-${PROJECT_DIR}/rollouts/${EXPERIMENT_NAME}}"
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
@@ -90,8 +95,16 @@ if [[ "${MODEL_PATH}" != *sft* ]] && [ "${ALLOW_BASE_MODEL:-0}" != "1" ]; then
     echo "       bash scripts/merge_sft_gcp.sh, or set ALLOW_BASE_MODEL=1."
     exit 1
 fi
-if [[ "${MODEL_PATH}" == /* ]] && [ ! -f "${MODEL_PATH}/config.json" ]; then
-    echo "ERROR: ${MODEL_PATH}/config.json not found. Run: bash scripts/merge_sft_gcp.sh"
+if [[ "${MODEL_PATH}" == /* ]]; then
+    if [ ! -f "${MODEL_PATH}/config.json" ]; then
+        echo "ERROR: ${MODEL_PATH}/config.json not found."
+        exit 1
+    fi
+elif ! python -c "import sys; from huggingface_hub import hf_hub_download; hf_hub_download(sys.argv[1], 'config.json')" \
+        "${MODEL_PATH}" >/dev/null 2>&1; then
+    # Fail here, not after the judge and Ray have started.
+    echo "ERROR: cannot fetch ${MODEL_PATH} from Hugging Face. It is private: put an HF_TOKEN"
+    echo "       with access to it in .env (ask Yussef to add your HF account to the repo)."
     exit 1
 fi
 if [ "${STRATEGY}" != "off" ] && grep -q "PROVISIONAL" "${JUDGE_CONFIG}" && [ "${ALLOW_PROVISIONAL_THRESHOLD:-0}" != "1" ]; then
@@ -200,7 +213,6 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.layered_summon=False \
     actor_rollout_ref.rollout.calculate_log_probs=True \
     actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu="${LOGPROB_MICRO}" \
-    ++actor_rollout_ref.rollout.seed="${SEED}" \
     actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu="${LOGPROB_MICRO}" \
     actor_rollout_ref.ref.fsdp_config.model_dtype=bf16 \
     actor_rollout_ref.ref.fsdp_config.param_offload=True \
@@ -210,4 +222,5 @@ python -m verl.trainer.main_ppo \
     custom_reward_function.name=unused_compute_score \
     +reward_model.reward_kwargs.judge_config="${JUDGE_CONFIG}" \
     "${JUDGE_ARGS[@]}" \
+    ${SEED:+++actor_rollout_ref.rollout.seed="${SEED}"} \
     "${HYDRA_ARGS[@]}"

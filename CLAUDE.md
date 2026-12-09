@@ -334,18 +334,21 @@ steps in `kaggle/README.md`.
 
 ## Single judge on one GCP L4 (Marin)
 
-`configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` runs both the baseline
-(`STRATEGY=off`) and the single-judge condition on the team VM; workflow in
-`docs/single_judge_gcp_l4.md`. Non-obvious bits:
+`configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` runs the single-judge
+condition on the team VM; workflow in `docs/single_judge_gcp_l4.md`.
+Non-obvious bits:
 
 - **The judge server starts before verl, on the same GPU.** Both vLLMs size
   their memory against what is free at start-up; started the other way round,
   the policy's vLLM would take the judge's share. `ROLLOUT_GPU_UTIL` (0.70) +
   the judge's 0.16 must stay below 1 with headroom for the actor update.
-- **This baseline is its own comparison point.** It starts from our GCP SFT
-  (`scripts/merge_sft_gcp.sh`) on an L4, not from Yussef's A6000 SFT. His runs
-  are not comparable to it, and the judge threshold is refit on this
-  baseline's rollouts (`scripts/refit_judges_l4.sh`).
+- **The baseline is Yussef's run `dqdfp0kz`** (`vast_..._off_gate_v2`, A6000).
+  The single run must copy its learning settings exactly: his SFT model
+  (`yussefa/qwen2.5-coder-3b-instruct-sft`, private HF repo: `HF_TOKEN` in
+  `.env`), LR 3e-5, 32 x 8, 2048 tokens, 100 steps, rollout seed unset (None,
+  hence `SEED` empty by default, not 0). Only memory knobs may differ for the L4.
+  The judge prompt and threshold are refit on that run's rollouts
+  (`scripts/fetch_baseline_rollouts.sh`, then `scripts/refit_judges_l4.sh`).
 - **`PROVISIONAL` in `configs/judges/gcp_l4_single.yaml` blocks `STRATEGY=single`.**
   Remove it only when committing the refit prompt and threshold, which are then frozen.
 - **The prompt is chosen before training, not after.** Option B (`prompt_style:

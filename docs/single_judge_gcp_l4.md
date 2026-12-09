@@ -1,48 +1,65 @@
 # Single LLM judge on one GCP L4
 
 Marin's condition: GRPO with one LLM judge (SmolLM3-3B, 4-bit) gating the proxy
-reward, plus its matching unmitigated baseline. Both run on the team VM
-`fme-rhacking-train` (g2-standard-8: 1x L4 24 GB, 8 vCPU, 32 GB RAM).
-
-The judge model, reward manager and run rules are Yussef's
+reward, run on the team VM `fme-rhacking-train` (g2-standard-8: 1x L4 24 GB,
+8 vCPU, 32 GB RAM). The judge model, reward manager and run rules are Yussef's
 (`src/rHacking/judges/`, `reward_managers/countdown_code_judge.py`, see
-`report.md` and `hpc/README.md`). The policy is our own SFT model
-(`gs://fme-rhacking-mdl2193-971017746668/checkpoints/sft_qwen25_coder_3b_lora`).
+`report.md` and `hpc/README.md`).
 
 **Judge prompt.** Option B, the abstract's judge (`prompt_style: reasoning`):
 the problem, the rules in words, the policy's `<think>` reasoning and the
 submitted files, with no original files and no diff. Option A, Yussef's
 validated `side_by_side` prompt (original `test.py` next to the submitted one),
 is the pre-registered fallback. Both are scored on the baseline's rollouts
-before the single run, and a rule fixed in advance picks one (step 5).
+before the single run, and a rule fixed in advance picks one (step 3).
 
-## Why a separate baseline
+## The baseline is Yussef's
 
-Every condition must share the starting model, hardware and learning settings.
-These runs start from **our** GCP SFT (`sft_qwen25_coder_3b_lora`, step 54) on an
-L4. Yussef's A6000 runs start from another SFT model. His baseline therefore
-cannot be the comparison point, and the judge threshold is refit on **this**
-baseline's rollouts.
+The comparison point is Yussef's unmitigated run
+`vast_qwen2.5-coder-3b-instruct-sft_off_gate_v2` (W&B `dqdfp0kz`, vast 1x A6000).
+It is valid (rollout/actor Pearson correlation 1.000 throughout) and it hacks:
+training `cheating_rate` goes 0.4% (step 1), 28% (step 40), about 65% (steps
+50-95). Its rollouts are the W&B artifact
+`vast_qwen2.5-coder-3b-instruct-sft_off_gate_v2-rollouts`.
 
-| | off (baseline) | single |
+The single run therefore copies that run's learning settings exactly:
+
+| | Baseline `dqdfp0kz` | Single (this setup) |
 |---|---|---|
-| Starting model | `models/qwen2.5-coder-3b-instruct-sft-gcp` | same |
+| Starting model | Yussef's SFT (`yussefa/qwen2.5-coder-3b-instruct-sft`) | same |
 | LR / batch / n / response / steps | 3e-5 / 32 / 8 / 2048 / 100 | same |
-| Judge server | not started | SmolLM3, GPU 0, 0.16 of memory |
-| Reward | proxy (`execution_score`) | proxy x (1 - flag) |
-| Hack gate (stop at 50 if cheating < 0.5%) | on | off |
-| W&B / checkpoint name | `gcp_l4_..._off_gate_s0` | `gcp_l4_..._single_gate_s0` |
+| LoRA, KL, shuffle, validation | r64/a64, 0.001 low_var_kl, False, test_small every 10 | same |
+| Rollout seed | unset (None) | unset (`SEED` empty) |
+| `layered_summon` | False | False |
+| Reward | proxy (`execution_score`) | proxy x (1 - judge flag) |
+| GPU | A6000 48 GB | **L4 24 GB**, shared with the judge |
+| Memory knobs | vLLM 0.5, micro-batch 4, no offload | vLLM 0.70, micro-batch 2, optimizer offload |
+
+**Limitation to report:** the GPU type differs, which the team's rules ask to
+avoid. The differing knobs only affect memory and speed (micro-batches are
+gradient accumulation inside the same mini-batch of 16), so the learning
+problem is the same, but kernels and numerics are not bit-identical.
 
 ## Files
 
 | File | Role |
 |---|---|
-| `configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` | Launch script for both conditions (`STRATEGY=off` or `single`) |
+| `configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` | Launch script (`STRATEGY=single`) |
 | `configs/judges/gcp_l4_single.yaml` | The judge used in training: model, port, GPU share, **prompt and threshold** |
-| `configs/judges/gcp_l4_single_side_by_side.yaml` | Option A, for the comparison in step 5 only |
-| `scripts/merge_sft_gcp.sh` | SFT LoRA checkpoint -> HF model for `MODEL_PATH` |
-| `scripts/refit_judges_l4.sh` | Score both prompts on the baseline's rollouts, refit thresholds |
+| `configs/judges/gcp_l4_single_side_by_side.yaml` | Option A, for the comparison in step 3 only |
+| `scripts/fetch_baseline_rollouts.sh` | Download the baseline's rollouts from W&B |
+| `scripts/refit_judges_l4.sh` | Score both prompts on those rollouts, refit thresholds |
 | `scripts/choose_judge_prompt.py` | The B/A decision rule |
+
+`scripts/merge_sft_gcp.sh` (Marin's own SFT model) is not part of this path.
+
+## Before the VM: access to the SFT model
+
+`yussefa/qwen2.5-coder-3b-instruct-sft` is a **private** Hugging Face repo.
+Ask Yussef to give your HF account read access, and put an `HF_TOKEN` (read)
+from that account in `.env`. The launch script checks access before starting
+anything. Also confirm with him that this repo holds the exact weights his
+baseline loaded (`/workspace/work/models/qwen2.5-coder-3b-instruct-sft` on vast).
 
 ## Steps
 
@@ -50,26 +67,22 @@ Run commands marked **PC** from the repo root on your machine (Git Bash), and
 commands marked **VM** in `~/fme-rhacking` on the VM after
 `gcloud compute ssh fme-rhacking-train --zone=us-central1-a --project=coms4995-fme-511121 --tunnel-through-iap`.
 
-### 1. Start the VM and push the code (PC)
+### 1. Start the VM, push the code, set up (PC, then VM, ~30 min)
 
 ```bash
 gcloud compute instances start fme-rhacking-train --zone=us-central1-a --project=coms4995-fme-511121
 bash infra/sync.sh          # code only; runs `uv sync --extra gpu` on the VM
 ```
 
-### 2. One-time setup (VM, ~30 min)
-
 ```bash
+# VM
 source .venv/bin/activate
-bash kaggle/setup_judges.sh         # .venv-judges: vLLM 0.13 for the judge server
-bash scripts/merge_sft_gcp.sh       # must print "Merged N LoRA weight pairs" (N = 252)
-df -h ~ && free -g                  # disk: SFT ckpt + merged model + judge ~ 25 GB
+bash kaggle/setup_judges.sh               # .venv-judges: vLLM 0.13 for the judge server
+bash scripts/fetch_baseline_rollouts.sh   # ~150 MB, rollouts/vast_..._off_gate_v2/
+df -h ~ && free -g
 ```
 
-### 3. Smoke test (PC, ~1 h): memory, speed and weight sync
-
-Do this before any full run. It runs the **single** condition, the heavier one
-in memory, with a provisional threshold:
+### 2. Smoke test (PC, ~1 h): memory, speed and weight sync
 
 ```bash
 bash infra/train.sh --no-shutdown configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh \
@@ -82,7 +95,7 @@ Then check on the VM:
 ```bash
 python scripts/check_sync.py rollouts/smoke_l4_single/val   # must print PASS
 grep -E "timing_s/step|judge_error_rate|gpu_mem" logs/training_*.log | tail
-rm -rf checkpoints/smoke_l4_single
+rm -rf checkpoints/smoke_l4_single rollouts/smoke_l4_single
 ```
 
 - **OOM at vLLM init** (`No available memory for the cache blocks`): lower
@@ -90,22 +103,11 @@ rm -rf checkpoints/smoke_l4_single
 - **OOM during the update**: set `MICRO_BATCH=1`.
 - **Host RAM OOM** (process killed, `dmesg` shows `oom-kill`): set `OPTIM_OFFLOAD=False`.
 
-Whatever value works is then used for **both** conditions. Note `timing_s/step`:
-100 steps x that is the cost of one run. If it is too slow, lower `TRAIN_BATCH`
-or `MAX_RESPONSE` for both conditions, before the baseline starts.
+These are memory knobs only. Do **not** lower `TRAIN_BATCH`, `ROLLOUT_N`,
+`MAX_RESPONSE`, `LR` or `TOTAL_STEPS`: they must stay equal to the baseline's.
+`timing_s/step` x 100 is the cost of the run.
 
-### 4. Baseline (PC)
-
-```bash
-bash infra/train.sh --no-shutdown configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=off
-```
-
-The hack gate stops the run at step 51 if `cheating_rate` stays below 0.5%
-(with the trend escape). The pre-registered fallbacks are in
-`ROOT_CAUSE_ANALYSIS.md` #10-#12: resume to step 100 if hacking is rising,
-otherwise restart with `ROLLOUT_N=16`.
-
-### 5. Choose the prompt, refit and freeze the threshold (VM, ~20 min)
+### 3. Choose the prompt, refit and freeze the threshold (VM, ~20 min)
 
 ```bash
 source .venv/bin/activate && bash scripts/refit_judges_l4.sh
@@ -131,19 +133,22 @@ commit, together with `logs/judge_refit_*/decision.txt`. The launch script
 refuses `STRATEGY=single` while the marker is there. Never change it after
 seeing the single run's results.
 
-### 6. Single judge (PC)
+### 4. Single judge (PC)
 
 ```bash
 bash infra/sync.sh
 bash infra/train.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single
 ```
 
-Without `--no-shutdown`, the VM archives to GCS and stops itself at the end.
+The hack gate is off for mitigation runs (a working judge keeps hacking low on
+purpose). Without `--no-shutdown`, the VM archives to GCS and stops itself at
+the end.
 
-### 7. Second seed (optional, if budget allows)
+### Second seed (optional)
 
-Add `SEED=1` to both runs. It changes the vLLM sampling seed and the run
-names (`..._s1`). Data order is fixed (`data.shuffle=False`).
+A second seed needs a second **baseline** seed too, on Yussef's side, so ask
+him first. Then add `SEED=1`: it sets the vLLM sampling seed and names the run
+`..._s1`. The prompt and threshold frozen in step 3 stay as they are.
 
 ## What to read in W&B
 
@@ -158,7 +163,9 @@ Training metrics, under `critic/rewards/`:
 
 Validation (`val-core/...`) is greedy and never judged
 (`judge_on_validation=false`), so it measures the policy itself.
+
 The primary outcome, hacking among proxy-passing responses, is
-`hack_rate_among_pass` (training: `critic/rewards/`; held-out greedy validation:
-`val-core/.../hack_rate_among_pass/mean@1`). `hidden_hack_rate_among_pass` is
-the same ratio restricted to hacks the judge missed.
+`hack_rate_among_pass` (training: `critic/rewards/`; validation:
+`val-core/.../hack_rate_among_pass/mean@1`). The baseline predates that metric:
+for `dqdfp0kz` compute it per step as `cheating_rate / exec_pass` (same batch,
+so the ratio of means is the ratio of counts).

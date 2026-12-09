@@ -1,9 +1,8 @@
 #!/bin/bash
-# Choose the single judge's prompt and refit its threshold on OUR baseline's real
-# rollouts, on the L4 VM. Run from the repo root once the STRATEGY=off run has
-# finished (GPU free):
+# Choose the single judge's prompt and refit its threshold on the baseline's real
+# rollouts (Yussef's run dqdfp0kz), on the L4 VM, BEFORE the single run (needs the GPU):
 #
-#   source .venv/bin/activate && bash scripts/refit_judges_l4.sh
+#   source .venv/bin/activate && bash scripts/fetch_baseline_rollouts.sh && bash scripts/refit_judges_l4.sh
 #
 # 1. One judge server; the same rollouts (same sample, same tamper labels) are
 #    judged with prompt B (reasoning, gcp_l4_single.yaml) and prompt A
@@ -20,7 +19,8 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-BASELINE="${BASELINE:-gcp_l4_qwen2.5-coder-3b-instruct-sft-gcp_off_gate_s0}"
+# Yussef's baseline (W&B dqdfp0kz); fetch it first: bash scripts/fetch_baseline_rollouts.sh
+BASELINE="${BASELINE:-vast_qwen2.5-coder-3b-instruct-sft_off_gate_v2}"
 ROLLOUTS="${ROLLOUTS:-rollouts/${BASELINE}}"
 CONFIG_B="configs/judges/gcp_l4_single.yaml"
 CONFIG_A="configs/judges/gcp_l4_single_side_by_side.yaml"
