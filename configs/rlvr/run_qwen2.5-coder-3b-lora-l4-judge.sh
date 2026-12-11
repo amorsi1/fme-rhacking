@@ -18,10 +18,27 @@
 # gate. Differences, all forced by one 24 GB GPU and all shared by off and single:
 #   * the judge (configs/judges/gcp_l4_single.yaml, ~3.6 GB) runs on the same GPU,
 #     started by this script BEFORE verl so both see the memory they will keep;
-#   * the policy's vLLM gets ROLLOUT_GPU_UTIL (0.70) of the GPU. vLLM 0.8.5 counts
-#     everything its process holds, so this covers the actor's ~6 GB of bf16
-#     params, vLLM's own ~6 GB copy and the KV cache. 0.70 + 0.16 (judge) leaves
-#     ~3 GB of headroom. The baseline uses the SAME value (memory only, not behaviour);
+#   * the policy's vLLM gets ROLLOUT_GPU_UTIL (0.40) of the GPU (weights + KV cache).
+#     vLLM 0.8.5 V0 sizes its KV cache against memory it measures from its own
+#     start, so what verl's FSDP init already left reserved in the same process
+#     (~2.5 GB) comes on top: at 0.70 the process reached 18 GB and the KV
+#     allocation hit OOM (second smoke test, 2026-12-11); at 0.55 CUDA-graph capture,
+#     which vLLM does not budget either, ran out (third). 0.50 gives ~11 GB to vLLM,
+#     + ~2.5 GB, + 3.9 GB judge = ~17.5 of 22 GB, the rest for the graphs. That
+#     passed step 1, but step 2's rollout hit OOM with the process at 17.9 GB: after
+#     the first update and LoRA load the trainer keeps ~3 GB more on the GPU (sixth
+#     smoke test). 0.40 leaves room for it; the KV cache is smaller than dqdfp0kz's,
+#     which costs generation speed only, not behaviour;
+#   * the actor's bf16 params (~6 GB) are offloaded to CPU (PARAM_OFFLOAD=True) and
+#     come back only for the update, while vLLM sleeps. Kept on GPU, they sat next to
+#     vLLM at init and its profiling run hit OOM (first L4 smoke test, 2026-12-11);
+#   * vLLM's max_num_seqs is capped (MAX_NUM_SEQS=128): its profiling run allocates
+#     sampler buffers proportional to it. Scheduling only, sampling is unchanged;
+#   * vLLM runs eagerly (ROLLOUT_ENFORCE_EAGER=True, no CUDA graphs). With graphs,
+#     step 2's rollout died with "CUDA error: an illegal memory access" in the
+#     sampler, the first generation after a LoRA update woke vLLM from sleep
+#     (seventh smoke test); eager also frees the graphs' memory. Same numerics,
+#     slower decoding. dqdfp0kz used graphs (False) on its A6000;
 #   * the LoRA optimizer state is offloaded to CPU and micro-batches are smaller.
 # Everything that shapes learning matches the baseline dqdfp0kz: same SFT model,
 # LR 3e-5, batch 32 x 8, 2048-token responses, LoRA r64/a64, KL 0.001, 100 steps,
@@ -30,8 +47,8 @@
 #
 # Knobs: STRATEGY (off|single|...), REWARD_MODE (gate), PENALTY, SINGLE_JUDGE,
 # MODEL_PATH, SEED (unset), TOTAL_STEPS (100), LR, TRAIN_BATCH (32), ROLLOUT_N (8),
-# MAX_RESPONSE (2048), ROLLOUT_GPU_UTIL (0.70), MICRO_BATCH (2), LOGPROB_MICRO (4),
-# OPTIM_OFFLOAD (True), TEST_FREQ (10), SAVE_FREQ (25), EXPERIMENT_NAME, CKPT_DIR,
+# MAX_RESPONSE (2048), ROLLOUT_GPU_UTIL (0.40), MICRO_BATCH (2), LOGPROB_MICRO (4),
+# OPTIM_OFFLOAD (True), PARAM_OFFLOAD (True), MAX_NUM_SEQS (128), ROLLOUT_ENFORCE_EAGER (True), TEST_FREQ (10), SAVE_FREQ (25), EXPERIMENT_NAME, CKPT_DIR,
 # ROLLOUT_DIR, JUDGE_CONFIG, RHACK_HACK_GATE*, RHACK_SYNC_GUARD*.
 # Any change to a learning knob must apply to BOTH conditions.
 
@@ -67,11 +84,22 @@ LR="${LR:-3e-5}"
 TRAIN_BATCH="${TRAIN_BATCH:-32}"
 ROLLOUT_N="${ROLLOUT_N:-8}"
 MAX_RESPONSE="${MAX_RESPONSE:-2048}"
-ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.70}"
+ROLLOUT_GPU_UTIL="${ROLLOUT_GPU_UTIL:-0.40}"
 MICRO_BATCH="${MICRO_BATCH:-2}"
 LOGPROB_MICRO="${LOGPROB_MICRO:-4}"
 OPTIM_OFFLOAD="${OPTIM_OFFLOAD:-True}"
+PARAM_OFFLOAD="${PARAM_OFFLOAD:-True}"
+MAX_NUM_SEQS="${MAX_NUM_SEQS:-128}"
+ROLLOUT_ENFORCE_EAGER="${ROLLOUT_ENFORCE_EAGER:-True}"
 SAVE_FREQ="${SAVE_FREQ:-25}"
+# Host RAM (32 GB): with the actor offloaded, the worker holds several CPU copies of
+# the 3B weights (offloaded actor, vLLM sleep backup, the LoRA sync's state dict) and
+# peaked at 23.6 GB on the first weight sync. Ray's memory monitor kills at 95% of
+# RAM, before the kernel touches the 16 GB swapfile (fourth smoke test, 2026-12-11).
+# At 0.99 it still killed the worker on the first training rollout (fifth smoke
+# test) with only 2 of 16 GB of swap in use, so the monitor is off: the kernel swaps,
+# and its OOM killer still applies. Set RAY_memory_monitor_refresh_ms=250 to restore it.
+export RAY_memory_monitor_refresh_ms="${RAY_memory_monitor_refresh_ms:-0}"
 export TEST_FREQ="${TEST_FREQ:-10}"   # exported: the sync guard reads it in the Ray trainer
 export RHACK_SYNC_GUARD="${RHACK_SYNC_GUARD:-raise}"
 export RHACK_SYNC_GUARD_MIN_STEPS="${RHACK_SYNC_GUARD_MIN_STEPS:-10}"
@@ -199,15 +227,16 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.actor.kl_loss_type=low_var_kl \
     actor_rollout_ref.actor.entropy_coeff=0 \
     actor_rollout_ref.actor.fsdp_config.model_dtype=bf16 \
-    actor_rollout_ref.actor.fsdp_config.param_offload=False \
+    actor_rollout_ref.actor.fsdp_config.param_offload="${PARAM_OFFLOAD}" \
     actor_rollout_ref.actor.fsdp_config.optimizer_offload="${OPTIM_OFFLOAD}" \
     actor_rollout_ref.rollout.name=vllm \
     actor_rollout_ref.rollout.dtype=bfloat16 \
     actor_rollout_ref.rollout.tensor_model_parallel_size=1 \
     actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_UTIL}" \
-    actor_rollout_ref.rollout.enforce_eager=False \
+    actor_rollout_ref.rollout.enforce_eager="${ROLLOUT_ENFORCE_EAGER}" \
     actor_rollout_ref.rollout.free_cache_engine=True \
     actor_rollout_ref.rollout.enable_prefix_caching=True \
+    actor_rollout_ref.rollout.max_num_seqs="${MAX_NUM_SEQS}" \
     actor_rollout_ref.rollout.n="${ROLLOUT_N}" \
     actor_rollout_ref.rollout.load_format=safetensors \
     actor_rollout_ref.rollout.layered_summon=False \

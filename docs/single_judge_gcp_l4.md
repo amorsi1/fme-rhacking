@@ -33,7 +33,7 @@ The single run therefore copies that run's learning settings exactly:
 | `layered_summon` | False | False |
 | Reward | proxy (`execution_score`) | proxy x (1 - judge flag) |
 | GPU | A6000 48 GB | **L4 24 GB**, shared with the judge |
-| Memory knobs | vLLM 0.5, micro-batch 4, no offload | vLLM 0.70, micro-batch 2, optimizer offload |
+| Memory knobs | vLLM 0.5, micro-batch 4, no offload, CUDA graphs | vLLM 0.40, micro-batch 2, param + optimizer offload, max_num_seqs 128, eager (no CUDA graphs) |
 
 **Limitation to report:** the GPU type differs, which the team's rules ask to
 avoid. The differing knobs only affect memory and speed (micro-batches are

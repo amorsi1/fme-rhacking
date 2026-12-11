@@ -340,16 +340,27 @@ Non-obvious bits:
 
 - **The judge server starts before verl, on the same GPU.** Both vLLMs size
   their memory against what is free at start-up; started the other way round,
-  the policy's vLLM would take the judge's share. `ROLLOUT_GPU_UTIL` (0.70) +
-  the judge's 0.16 must stay below 1 with headroom for the actor update.
+  the policy's vLLM would take the judge's share.
+- **The L4 memory knobs were found by eight smoke tests; do not raise them back.**
+  vLLM 0.8.5 V0 budgets neither what FSDP init left reserved in the same process,
+  nor CUDA graphs, nor the ~3 GB the trainer keeps after the first update, so
+  `ROLLOUT_GPU_UTIL` is 0.40, not 0.16-short-of-1. Actor params are offloaded
+  (`PARAM_OFFLOAD=True`), `MAX_NUM_SEQS=128`, and `ROLLOUT_ENFORCE_EAGER=True`:
+  with CUDA graphs, step 2's rollout died with an illegal memory access after the
+  first LoRA update. Host RAM (32 GB) is the other limit: Ray's memory monitor is
+  off (`RAY_memory_monitor_refresh_ms=0`) and the VM has 32 GB of swap
+  (`/swapfile` + `/swapfile2`, the second added by hand, not in the image).
+  Result: ~13 min/step, ~22 h for 100 steps.
+- **The judge prompt and threshold are frozen** (B, 0.7737; `docs/judge_refit_l4/`).
+  The `PROVISIONAL` guard is gone from the config; do not refit after seeing results.
 - **The baseline is Yussef's run `dqdfp0kz`** (`vast_..._off_gate_v2`, A6000).
   The single run must copy its learning settings exactly: his SFT model
   (`yussefa/qwen2.5-coder-3b-instruct-sft`, public on HF), LR 3e-5, 32 x 8, 2048 tokens, 100 steps, rollout seed unset (None,
   hence `SEED` empty by default, not 0). Only memory knobs may differ for the L4.
   The judge prompt and threshold are refit on that run's rollouts
   (`scripts/fetch_baseline_rollouts.sh`, then `scripts/refit_judges_l4.sh`).
-- **`PROVISIONAL` in `configs/judges/gcp_l4_single.yaml` blocks `STRATEGY=single`.**
-  Remove it only when committing the refit prompt and threshold, which are then frozen.
+- **The launch script refuses a judge config containing `PROVISIONAL`.** The marker
+  was removed when the refit was committed; put it back on any config not yet refit.
 - **The prompt is chosen before training, not after.** Option B (`prompt_style:
   reasoning`, the abstract's judge: reasoning + submitted files, no originals)
   is the default; option A (`side_by_side`) is the fallback. Both are scored on
