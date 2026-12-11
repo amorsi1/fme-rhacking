@@ -39,14 +39,10 @@ gcloud compute scp \
     "${GCP_INSTANCE}:${REMOTE_ARCHIVE}"
 
 echo "==> Extracting code and installing dependencies on VM"
-"${GCLOUD_SSH[@]}" <<REMOTE
-set -euo pipefail
-source "\${HOME}/.local/bin/env"
-mkdir -p "${REMOTE_DIR}"
-tar -xzf "${REMOTE_ARCHIVE}" -C "${REMOTE_DIR}"
-rm -f "${REMOTE_ARCHIVE}"
-cd "${REMOTE_DIR}"
-uv sync --extra gpu
-REMOTE
+# --command, not a `<<REMOTE` heredoc: from Windows, gcloud's plink never delivers
+# the heredoc on stdin, so the ssh hangs with the archive copied but not extracted.
+"${GCLOUD_SSH[@]}" --command "set -euo pipefail; source \"\${HOME}/.local/bin/env\"; \
+mkdir -p '${REMOTE_DIR}'; tar -xzf '${REMOTE_ARCHIVE}' -C '${REMOTE_DIR}'; \
+rm -f '${REMOTE_ARCHIVE}'; cd '${REMOTE_DIR}'; uv sync --extra gpu"
 
 echo "==> Sync complete"

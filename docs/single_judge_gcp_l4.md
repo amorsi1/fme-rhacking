@@ -65,6 +65,21 @@ Run commands marked **PC** from the repo root on your machine (Git Bash), and
 commands marked **VM** in `~/fme-rhacking` on the VM after
 `gcloud compute ssh fme-rhacking-train --zone=us-central1-a --project=coms4995-fme-511121 --tunnel-through-iap`.
 
+**From Windows, do not use `infra/train.sh`:** its `ssh <<REMOTE` heredoc never
+reaches the VM through gcloud's plink and the command hangs. Launch runs with
+`infra/launch_remote.sh` (same tmux session, NCCL scrub and sidecars), called
+through `--command`. Below, `VM_RUN` stands for:
+
+```bash
+VM_RUN() { gcloud compute ssh fme-rhacking-train --zone=us-central1-a \
+    --project=coms4995-fme-511121 --tunnel-through-iap --command "$*"; }
+```
+
+If gcloud fails with `CERTIFICATE_VERIFY_FAILED` (Avast HTTPS scanning), point
+it at a CA bundle that includes Avast's certificate
+(`gcloud config set core/custom_ca_certs_file <bundle>`) and run it with
+`SSL_CERT_FILE` unset.
+
 ### 1. Start the VM, push the code, set up (PC, then VM, ~30 min)
 
 ```bash
@@ -83,7 +98,7 @@ df -h ~ && free -g
 ### 2. Smoke test (PC, ~1 h): memory, speed and weight sync
 
 ```bash
-bash infra/train.sh --no-shutdown configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh \
+VM_RUN bash fme-rhacking/infra/launch_remote.sh --no-shutdown configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh \
     STRATEGY=single ALLOW_PROVISIONAL_THRESHOLD=1 TOTAL_STEPS=4 TEST_FREQ=2 LR=1e-4 \
     RHACK_SYNC_GUARD=warn RHACK_SYNC_GUARD_MIN_STEPS=2 EXPERIMENT_NAME=smoke_l4_single
 ```
@@ -135,7 +150,7 @@ seeing the single run's results.
 
 ```bash
 bash infra/sync.sh
-bash infra/train.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single
+VM_RUN bash fme-rhacking/infra/launch_remote.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single
 ```
 
 The hack gate is off for mitigation runs (a working judge keeps hacking low on
@@ -160,7 +175,7 @@ If it says EXTEND, relaunch the **same** run (same arguments, so the same
 checkpoint (`save_freq=25`; the launch script prints a RESUMING banner):
 
 ```bash
-bash infra/train.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single TOTAL_STEPS=150
+VM_RUN bash fme-rhacking/infra/launch_remote.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single TOTAL_STEPS=150
 ```
 
 The comparison with the baseline stays at step 100. Steps 101-150 have no
