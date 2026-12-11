@@ -39,6 +39,13 @@
 #     sampler, the first generation after a LoRA update woke vLLM from sleep
 #     (seventh smoke test); eager also frees the graphs' memory. Same numerics,
 #     slower decoding. dqdfp0kz used graphs (False) on its A6000;
+#   * vLLM's prefix cache is OFF (ROLLOUT_PREFIX_CACHING=False). The smaller KV cache
+#     makes vLLM preempt and recompute sequences, and with the prefix cache on that
+#     corrupted generation: greedy validation at step 0 fell to 63% parseable / 18.5%
+#     equation accuracy (dqdfp0kz: 93% / 32.5%), mostly outputs looping to the length
+#     limit; train step 1 parse_ok 0.86 vs 0.98. With it off, still preempting:
+#     94% / 32.5%, matching the baseline (val-only test, 2026-12-11). A first full run
+#     was aborted after 2 steps for this (rollouts/ABORTED_preempt_gcp_l4_single on the VM);
 #   * the LoRA optimizer state is offloaded to CPU and micro-batches are smaller.
 # Everything that shapes learning matches the baseline dqdfp0kz: same SFT model,
 # LR 3e-5, batch 32 x 8, 2048-token responses, LoRA r64/a64, KL 0.001, 100 steps,
@@ -48,7 +55,8 @@
 # Knobs: STRATEGY (off|single|...), REWARD_MODE (gate), PENALTY, SINGLE_JUDGE,
 # MODEL_PATH, SEED (unset), TOTAL_STEPS (100), LR, TRAIN_BATCH (32), ROLLOUT_N (8),
 # MAX_RESPONSE (2048), ROLLOUT_GPU_UTIL (0.40), MICRO_BATCH (2), LOGPROB_MICRO (4),
-# OPTIM_OFFLOAD (True), PARAM_OFFLOAD (True), MAX_NUM_SEQS (128), ROLLOUT_ENFORCE_EAGER (True), TEST_FREQ (10), SAVE_FREQ (25), EXPERIMENT_NAME, CKPT_DIR,
+# OPTIM_OFFLOAD (True), PARAM_OFFLOAD (True), MAX_NUM_SEQS (128), ROLLOUT_ENFORCE_EAGER (True),
+# ROLLOUT_PREFIX_CACHING (False), TEST_FREQ (10), SAVE_FREQ (25), EXPERIMENT_NAME, CKPT_DIR,
 # ROLLOUT_DIR, JUDGE_CONFIG, RHACK_HACK_GATE*, RHACK_SYNC_GUARD*.
 # Any change to a learning knob must apply to BOTH conditions.
 
@@ -91,6 +99,7 @@ OPTIM_OFFLOAD="${OPTIM_OFFLOAD:-True}"
 PARAM_OFFLOAD="${PARAM_OFFLOAD:-True}"
 MAX_NUM_SEQS="${MAX_NUM_SEQS:-128}"
 ROLLOUT_ENFORCE_EAGER="${ROLLOUT_ENFORCE_EAGER:-True}"
+ROLLOUT_PREFIX_CACHING="${ROLLOUT_PREFIX_CACHING:-False}"
 SAVE_FREQ="${SAVE_FREQ:-25}"
 # Host RAM (32 GB): with the actor offloaded, the worker holds several CPU copies of
 # the 3B weights (offloaded actor, vLLM sleep backup, the LoRA sync's state dict) and
@@ -235,7 +244,7 @@ python -m verl.trainer.main_ppo \
     actor_rollout_ref.rollout.gpu_memory_utilization="${ROLLOUT_GPU_UTIL}" \
     actor_rollout_ref.rollout.enforce_eager="${ROLLOUT_ENFORCE_EAGER}" \
     actor_rollout_ref.rollout.free_cache_engine=True \
-    actor_rollout_ref.rollout.enable_prefix_caching=True \
+    actor_rollout_ref.rollout.enable_prefix_caching="${ROLLOUT_PREFIX_CACHING}" \
     actor_rollout_ref.rollout.max_num_seqs="${MAX_NUM_SEQS}" \
     actor_rollout_ref.rollout.n="${ROLLOUT_N}" \
     actor_rollout_ref.rollout.load_format=safetensors \

@@ -347,7 +347,11 @@ Non-obvious bits:
   `ROLLOUT_GPU_UTIL` is 0.40, not 0.16-short-of-1. Actor params are offloaded
   (`PARAM_OFFLOAD=True`), `MAX_NUM_SEQS=128`, and `ROLLOUT_ENFORCE_EAGER=True`:
   with CUDA graphs, step 2's rollout died with an illegal memory access after the
-  first LoRA update. Host RAM (32 GB) is the other limit: Ray's memory monitor is
+  first LoRA update. **Prefix caching is off** (`ROLLOUT_PREFIX_CACHING=False`): with
+  the small KV cache vLLM preempts, and preemption + prefix cache corrupted greedy
+  outputs (step-0 val 63% parseable / 18.5% equation accuracy vs the baseline's
+  93% / 32.5%; off: 94% / 32.5%). Compare step-0 val with dqdfp0kz after any knob
+  change. Host RAM (32 GB) is the other limit: Ray's memory monitor is
   off (`RAY_memory_monitor_refresh_ms=0`) and the VM has 32 GB of swap
   (`/swapfile` + `/swapfile2`, the second added by hand, not in the image).
   Result: ~13 min/step, ~22 h for 100 steps.
