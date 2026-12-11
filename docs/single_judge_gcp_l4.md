@@ -53,13 +53,11 @@ problem is the same, but kernels and numerics are not bit-identical.
 
 `scripts/merge_sft_gcp.sh` (Marin's own SFT model) is not part of this path.
 
-## Before the VM: access to the SFT model
+## The SFT model
 
-`yussefa/qwen2.5-coder-3b-instruct-sft` is a **private** Hugging Face repo.
-Ask Yussef to give your HF account read access, and put an `HF_TOKEN` (read)
-from that account in `.env`. The launch script checks access before starting
-anything. Also confirm with him that this repo holds the exact weights his
-baseline loaded (`/workspace/work/models/qwen2.5-coder-3b-instruct-sft` on vast).
+`yussefa/qwen2.5-coder-3b-instruct-sft` (public on Hugging Face since
+2026-12-09, uploaded 2026-12-07), the model the team asked every run to start
+from. The launch script checks that it can fetch it before starting anything.
 
 ## Steps
 
@@ -143,6 +141,30 @@ bash infra/train.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=
 The hack gate is off for mitigation runs (a working judge keeps hacking low on
 purpose). Without `--no-shutdown`, the VM archives to GCS and stops itself at
 the end.
+
+### 5. Extend to 150 steps? (VM, rule fixed before the run)
+
+Team instruction: extend if equation accuracy is still improving at step 100.
+The rule, fixed before the single run started, is applied mechanically on the
+greedy validation set:
+
+> **Extend to 150** iff validation `equation_accuracy` at step 100 exceeds the
+> maximum of steps 70, 80 and 90 by more than 0.03.
+
+```bash
+python scripts/check_extension.py rollouts/gcp_l4_qwen2.5-coder-3b-instruct-sft_single_gate/val
+```
+
+If it says EXTEND, relaunch the **same** run (same arguments, so the same
+`EXPERIMENT_NAME`) with `TOTAL_STEPS=150`. It resumes from the step-100
+checkpoint (`save_freq=25`; the launch script prints a RESUMING banner):
+
+```bash
+bash infra/train.sh configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh STRATEGY=single TOTAL_STEPS=150
+```
+
+The comparison with the baseline stays at step 100. Steps 101-150 have no
+baseline counterpart and are reported separately.
 
 ### Second seed (optional)
 

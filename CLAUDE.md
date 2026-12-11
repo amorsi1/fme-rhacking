@@ -344,8 +344,7 @@ Non-obvious bits:
   the judge's 0.16 must stay below 1 with headroom for the actor update.
 - **The baseline is Yussef's run `dqdfp0kz`** (`vast_..._off_gate_v2`, A6000).
   The single run must copy its learning settings exactly: his SFT model
-  (`yussefa/qwen2.5-coder-3b-instruct-sft`, private HF repo: `HF_TOKEN` in
-  `.env`), LR 3e-5, 32 x 8, 2048 tokens, 100 steps, rollout seed unset (None,
+  (`yussefa/qwen2.5-coder-3b-instruct-sft`, public on HF), LR 3e-5, 32 x 8, 2048 tokens, 100 steps, rollout seed unset (None,
   hence `SEED` empty by default, not 0). Only memory knobs may differ for the L4.
   The judge prompt and threshold are refit on that run's rollouts
   (`scripts/fetch_baseline_rollouts.sh`, then `scripts/refit_judges_l4.sh`).

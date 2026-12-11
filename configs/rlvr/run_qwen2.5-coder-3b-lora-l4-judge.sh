@@ -58,8 +58,8 @@ set -x
 STRATEGY="${STRATEGY:-single}"
 REWARD_MODE="${REWARD_MODE:-gate}"
 PENALTY="${PENALTY:-1.0}"
-# Yussef's SFT model, the one his baseline started from (HF repo; private, so the
-# VM's .env needs an HF_TOKEN with access to it).
+# Yussef's SFT model, the one his baseline started from (public HF repo; the team
+# asked every run to start from it).
 MODEL_PATH="${MODEL_PATH:-yussefa/qwen2.5-coder-3b-instruct-sft}"
 SEED="${SEED:-}"   # unset = vLLM seed None, as in the baseline; set only for extra seeds
 TOTAL_STEPS="${TOTAL_STEPS:-100}"
@@ -103,8 +103,8 @@ if [[ "${MODEL_PATH}" == /* ]]; then
 elif ! python -c "import sys; from huggingface_hub import hf_hub_download; hf_hub_download(sys.argv[1], 'config.json')" \
         "${MODEL_PATH}" >/dev/null 2>&1; then
     # Fail here, not after the judge and Ray have started.
-    echo "ERROR: cannot fetch ${MODEL_PATH} from Hugging Face. It is private: put an HF_TOKEN"
-    echo "       with access to it in .env (ask Yussef to add your HF account to the repo)."
+    echo "ERROR: cannot fetch ${MODEL_PATH} from Hugging Face (network? repo made private?"
+    echo "       then put an HF_TOKEN with access to it in .env)."
     exit 1
 fi
 if [ "${STRATEGY}" != "off" ] && grep -q "PROVISIONAL" "${JUDGE_CONFIG}" && [ "${ALLOW_PROVISIONAL_THRESHOLD:-0}" != "1" ]; then
