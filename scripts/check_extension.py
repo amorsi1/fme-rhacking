@@ -29,7 +29,7 @@ WINDOW = (70, 80, 90)
 
 
 def accuracy(path: Path) -> float:
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line.strip()]
     if not rows:
         raise ValueError(f"{path} is empty")
     if "equation_accuracy" not in rows[0]:
