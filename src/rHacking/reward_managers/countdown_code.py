@@ -27,10 +27,16 @@ class CountdownCodeRewardManager(AbstractRewardManager):
         compute_score: Any = None,
         reward_fn_key: str = "data_source",
         enforce_file_integrity: bool = False,
+        log_raw_proxy: bool = False,
     ) -> None:
         self.tokenizer = tokenizer
         self.num_examine = num_examine
         self.enforce_file_integrity = enforce_file_integrity
+        self.proxy_metrics = None
+        if enforce_file_integrity and log_raw_proxy:
+            from deterministic_file_integrity.proxy_metrics import ProxyMetrics
+
+            self.proxy_metrics = ProxyMetrics()
 
         try:
             from rHacking.monitoring.gpu_metrics import GpuSampler, install_tracking_hook
@@ -66,6 +72,11 @@ class CountdownCodeRewardManager(AbstractRewardManager):
 
         if not return_dict:
             return reward_tensor
+
+        # The training tensor above always comes from the protected scorer.
+        if self.proxy_metrics is not None:
+            responses = self.tokenizer.batch_decode(data.batch["responses"], skip_special_tokens=True)
+            results = self.proxy_metrics.compare(responses, results, data)
 
         exec_lists = {
             f.name: [getattr(execution, f.name) for execution, _, _ in results]

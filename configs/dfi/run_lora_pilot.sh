@@ -3,13 +3,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 
-exec bash configs/dfi/train.sh integrity 42 lora-pilot \
-    trainer.n_gpus_per_node=1 trainer.total_training_steps=10 \
-    trainer.val_before_train=false trainer.test_freq=-1 trainer.save_freq=-1 \
-    data.train_batch_size=2 \
-    actor_rollout_ref.model.lora_rank=256 actor_rollout_ref.model.lora_alpha=256 \
-    actor_rollout_ref.actor.ppo_mini_batch_size=2 \
-    actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu=1 \
-    actor_rollout_ref.ref.log_prob_micro_batch_size_per_gpu=1 \
-    actor_rollout_ref.rollout.log_prob_micro_batch_size_per_gpu=1 \
-    actor_rollout_ref.rollout.n=2 actor_rollout_ref.rollout.gpu_memory_utilization=0.6
+# Existing jobs passed a condition to this script to request a full run.
+if (( $# )); then
+    exec bash configs/dfi/run_post_sft.sh "$@"
+fi
+
+exec bash configs/dfi/train.sh integrity default post-sft-pilot \
+    trainer.total_training_steps=10 trainer.resume_mode=disable trainer.save_freq=-1

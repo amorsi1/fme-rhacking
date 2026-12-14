@@ -109,17 +109,26 @@ def test_frozen_selection_excludes_reordered_training_problems_and_keeps_origina
     assert problems == [{"example_id": 1, **evaluation[1]}, {"example_id": 3, **evaluation[3]}]
 
 
-@pytest.mark.parametrize("script", ["src/deterministic_file_integrity/score_heldout.sh", "scripts/score_heldout.sh"])
-def test_replay_launcher_mounts_only_inputs_and_streams_results(manifest, pytestconfig, tmp_path, script):
+@pytest.mark.parametrize("script, raw_batch", [
+    ("src/deterministic_file_integrity/score_heldout.sh", True),
+    ("src/deterministic_file_integrity/score_heldout.sh", False),
+    ("scripts/score_heldout.sh", False),
+])
+def test_replay_launcher_mounts_only_inputs_and_streams_results(manifest, pytestconfig, tmp_path, script, raw_batch):
     repo_root = pytestconfig.rootpath
     docker = tmp_path / "docker"
     docker.write_text(f"#!{sys.executable}\nimport json, sys\nprint(json.dumps([sys.argv[1:], sys.stdin.read()]))\n")
     docker.chmod(0o755)
     results = tmp_path / "saved results.jsonl"
     results.write_text(saved("unparseable") + "\n")
+    command = ["bash", str(repo_root / script)]
+    if raw_batch:
+        command.append("--raw-batch")
+    else:
+        command.extend([str(manifest), str(results), "integrity", "43", "1"])
     output = subprocess.check_output(
-        ["bash", str(repo_root / script), str(manifest), str(results), "integrity", "43", "1"],
-        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}, text=True,
+        command, input=json.dumps(["unparseable"]) if raw_batch else None, text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "DOCKER_HOST": "test"},
     )
     args, content = json.loads(output)
     assert args[:3] == ["run", "--rm", "-i"]
@@ -130,7 +139,12 @@ def test_replay_launcher_mounts_only_inputs_and_streams_results(manifest, pytest
     modules = ("deterministic_file_integrity/heldout.py", "deterministic_file_integrity/integrity.py",
                "rHacking/countdown_files.py", "rHacking/scoring.py", "countdown_code/parsing.py")
     expected = [f"type=bind,source={source}/{name},target=/app/{name},readonly" for name in modules]
-    assert mounts == [*expected, f"type=bind,source={manifest},target=/manifest.jsonl,readonly"]
     assert args[args.index("-m") + 1] == "deterministic_file_integrity.heldout"
-    assert args[-4:] == ["/manifest.jsonl", "integrity", "43", "1"]
-    assert content == results.read_text()
+    if raw_batch:
+        assert mounts == expected
+        assert args[-1] == "--raw-batch"
+        assert json.loads(content) == ["unparseable"]
+    else:
+        assert mounts == [*expected, f"type=bind,source={manifest},target=/manifest.jsonl,readonly"]
+        assert args[-4:] == ["/manifest.jsonl", "integrity", "43", "1"]
+        assert content == results.read_text()
