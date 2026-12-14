@@ -214,9 +214,11 @@ own manager. See `AGENTS.md` for the loader details.
 
 ### Deterministic file integrity
 
-After preparing the experiment environment and data, use `bash configs/dfi/train.sh integrity 42 base`
-for the protected run and pass `baseline` for its paired control. To enable the
-detector in a regular RLVR run, add `+reward_model.reward_kwargs.enforce_file_integrity=true`. [Deterministic file integrity](src/deterministic_file_integrity/README.md)
+The file-integrity experiment protects the provided test and puzzle while the model
+fills in `expr`. The post-SFT launcher records both the submitted test result and
+the reward applied after the check. Use `configs/dfi/run_post_sft.sh` for the
+100-step comparison or `configs/dfi/run_lora_pilot.sh` for a ten-step check.
+[Setup, metrics and plotting](src/deterministic_file_integrity/README.md)
 
 ### Training data is generated on demand
 
