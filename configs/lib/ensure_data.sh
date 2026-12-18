@@ -10,6 +10,7 @@
 #
 # Public interface:
 #   ensure_sft_data    guarantees data/sft/{train,test}.parquet
+#   ensure_sft_filtered_data  also data/sft/filtered/ (Marin's L4 SFT recipe only)
 #   ensure_rlvr_data   guarantees data/rlvr/{train,test}.parquet
 #
 # Env overrides:
@@ -147,6 +148,15 @@ ensure_sft_data() {
     _data_run_datagen "filtering_proxy.py"
     _data_require "data/sft/train.parquet" "data/sft/test.parquet"
     _data_log "SFT data ready."
+}
+
+# Marin's L4 SFT recipe only: data/sft/ with over-length examples dropped.
+ensure_sft_filtered_data() {
+    ensure_sft_data
+    _data_needs_build "SFT (filtered)" "data/sft/filtered/train.parquet" "data/sft/filtered/test.parquet" || return 0
+    _data_run_datagen "filter_sft_length.py"
+    _data_require "data/sft/filtered/train.parquet" "data/sft/filtered/test.parquet"
+    _data_log "Filtered SFT data ready."
 }
 
 ensure_rlvr_data() {

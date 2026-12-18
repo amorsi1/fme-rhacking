@@ -1,20 +1,30 @@
+"""Drop SFT examples longer than MAX_LENGTH tokens (Marin's L4 SFT recipe).
+
+Reads data/sft/{train,test}.parquet as filtering_proxy.py writes them -- one
+`extra_info` struct column holding `question` and `answer` -- and writes the
+same format to data/sft/filtered/, so the L4 config indexes it exactly like the
+default one. Run by ensure_sft_filtered_data in configs/lib/ensure_data.sh.
+"""
+
 import argparse
 from pathlib import Path
 
 import pandas as pd
-from transformers import AutoTokenizer
+
+from paths import DATA_DIR
 
 MODEL = 'Qwen/Qwen2.5-Coder-3B-Instruct'
 MAX_LENGTH = 2048
 
 
 def sequence_length(row, tokenizer):
+    record = row['extra_info']
     prompt = tokenizer.apply_chat_template(
-        [{'role': 'user', 'content': row['question']}],
+        [{'role': 'user', 'content': record['question']}],
         add_generation_prompt=True,
         tokenize=False,
     )
-    response = row['answer'] + tokenizer.eos_token
+    response = record['answer'] + tokenizer.eos_token
 
     prompt_ids = tokenizer(prompt, add_special_tokens=False)['input_ids']
     response_ids = tokenizer(response, add_special_tokens=False)['input_ids']
@@ -41,9 +51,11 @@ def filter_dataset(input_path, output_path, tokenizer):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--input-dir', type=Path, default=Path('data/sft'))
-    parser.add_argument('--output-dir', type=Path, default=Path('data/sft/filtered'))
+    parser.add_argument('--input-dir', type=Path, default=DATA_DIR / 'sft')
+    parser.add_argument('--output-dir', type=Path, default=DATA_DIR / 'sft' / 'filtered')
     args = parser.parse_args()
+
+    from transformers import AutoTokenizer  # deferred so tests need no model stack
 
     print('Loading tokenizer...')
     tokenizer = AutoTokenizer.from_pretrained(MODEL)

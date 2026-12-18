@@ -89,6 +89,20 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.
 - Kill leftover `ray::` workers before relaunching (`train.sh` does); they hold
   GPU memory and make the next run OOM spuriously.
+- **Marin's L4 workflow is opt-in, not the default.** `--strict-archive` (or
+  `STRICT_ARCHIVE=1`) uploads stable checkpoints every 5 min with an
+  `_UPLOAD_COMPLETE` marker and, unlike the default, leaves the VM **running** if
+  any final upload fails; `fetch.sh --from-gcs --completed-only` then pulls only
+  marked checkpoints. `infra/launch_remote.sh` (run on the VM, for Windows, where
+  the `train.sh` heredoc never arrives) defaults to strict. `sync.sh`/`fetch.sh`
+  use rsync and fall back to tar/`gcloud compute scp` only without a local rsync
+  or with `SYNC_METHOD=tar`. Keep the defaults as they are; a regression in the
+  default path (it once crashed on an unescaped `$!` under `set -u`) breaks
+  everyone's launches, not one person's.
+- **Two SFT recipes.** `configs/sft/run_qwen2.5-coder-3b-lora.sh` is the default.
+  `configs/sft/run_qwen2.5-coder-3b-lora-l4-marin.sh` is Marin's L4 recipe
+  (2048-token filtered data via `ensure_sft_filtered_data`, rank 64, 1 epoch).
+  Add a recipe as a new file rather than editing the default in place.
 
 ## verl reward manager registration
 
