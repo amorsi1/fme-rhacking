@@ -309,6 +309,12 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
   it raises if greedy validation is byte-identical after >= 10 training steps
   (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
   reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
+  Every RLVR script that validates at an interval other than the guard's fallback (25)
+  must `export TEST_FREQ` and pass it as `trainer.test_freq`.
+- **`layered_summon=False` in every LoRA RLVR config.** The smoke run with it passed
+  (`a9zp6jeu`); the fix first went only into the A6000 script, leaving the plain LoRA and
+  T4 configs on the broken setting. `tests/test_rlvr_sync_settings.py` checks both rules
+  across `configs/rlvr/*.sh`, so a new launch script cannot miss them.
 
 ### Pre-registered run rules (A6000 launch script, all conditions)
 
@@ -316,7 +322,10 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
   condition.
 - `HackingGate` (`rHacking/monitoring/hack_gate.py`) stops a run at the start of step 51
   if the mean training `cheating_rate` over steps 41-50 is < 0.5%. Mitigations need a
-  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`; `off` disables it.
+  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`. **The code default
+  is `off`**; the A6000 and L4 judge scripts set `raise` for `STRATEGY=off` only. It
+  lives in the shared reward manager, so a script that sets nothing (the plain RLVR
+  configs, the T4 config) must not be stopped by a rule meant for the baseline.
 - The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
   and prints a banner when it is about to resume an existing checkpoint.
 
