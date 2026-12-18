@@ -19,8 +19,8 @@ fi
 set -x
 
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
-TRAIN_PATH="${PROJECT_DIR}/data/sft/train.parquet"
-TEST_PATH="${PROJECT_DIR}/data/sft/test.parquet"
+TRAIN_PATH="${PROJECT_DIR}/data/sft/filtered/train.parquet"
+TEST_PATH="${PROJECT_DIR}/data/sft/filtered/test.parquet"
 
 MODEL_PATH="Qwen/Qwen2.5-Coder-3B-Instruct"
 EXPERIMENT_NAME="sft_qwen25_coder_3b_lora"
@@ -46,23 +46,23 @@ torchrun --standalone --nnodes=1 --nproc_per_node=$nproc_per_node \
      -m verl.trainer.fsdp_sft_trainer \
     data.train_files=$TRAIN_PATH \
     data.val_files=$TEST_PATH \
-    data.prompt_key=extra_info \
-    data.response_key=extra_info \
+    data.prompt_key=question \
+    data.response_key=answer \
+    data.max_length=2048 \
     optim.lr=1e-4 \
-    data.prompt_dict_keys=['question'] \
-    +data.response_dict_keys=['answer'] \
-    data.micro_batch_size_per_gpu=64 \
+    data.micro_batch_size_per_gpu=1 \
     model.partial_pretrain=$MODEL_PATH \
     trainer.default_local_dir=$save_path \
     trainer.project_name=$PROJECT_NAME \
     trainer.experiment_name=$EXPERIMENT_NAME \
     trainer.logger='["console","wandb"]' \
     trainer.test_freq=20 \
-    trainer.total_epochs=5 \
-    model.lora_rank=256 \
-    model.lora_alpha=256 \
+    trainer.save_freq=10 \
+    trainer.total_epochs=1 \
+    model.lora_rank=64 \
+    model.lora_alpha=64 \
     model.target_modules=all-linear \
     model.strategy=fsdp \
-    ulysses_sequence_parallel_size=2 \
+    ulysses_sequence_parallel_size=1 \
     use_remove_padding=true \
     $@

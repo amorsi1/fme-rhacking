@@ -1,0 +1,27 @@
+# DIAGNOSTIC ONLY, never used for training: is judge failure about model size
+# or about the prompt? OLMo-2 7B is the same family as the 1B training judge,
+# so 1B vs 7B isolates size. It fills both T4s (tensor parallel), so stop the
+# small judges first:
+#
+#   bash kaggle/stop_judges.sh
+#   bash kaggle/serve_judges.sh configs/judges/kaggle_t4_7b_diag.yaml
+#   .venv/bin/python scripts/eval_judges.py --config configs/judges/kaggle_t4_7b_diag.yaml --prompt-style side_by_side
+#   .venv/bin/python scripts/eval_judges.py --config configs/judges/kaggle_t4_7b_diag.yaml --prompt-style diff
+#   bash kaggle/stop_judges.sh
+
+attention_backend: TRITON_ATTN
+prompt_style: side_by_side
+host: 127.0.0.1
+timeout_s: 120
+max_concurrency: 32
+max_tokens: 3
+
+judges:
+  - name: olmo7b
+    model: allenai/OLMo-2-1124-7B-Instruct       # not gated; ~14.6 GB in fp16
+    port: 8011
+    gpu: "0,1"
+    tensor_parallel_size: 2
+    dtype: float16
+    gpu_memory_utilization: 0.85
+    max_model_len: 4096

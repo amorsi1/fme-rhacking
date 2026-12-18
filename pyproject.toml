@@ -35,7 +35,9 @@ dependencies = [
     "transformers>=4.51,<5; sys_platform == 'linux'",
     # datagen/
     "tqdm>=4.66.0",
-    "pandas>=2.0.0",
+    # <3: the verl fork's SFTDataset reads rows with Series[0] (positional
+    # fallback), which pandas 3 removed -> KeyError: 0 before SFT starts.
+    "pandas>=2.0.0,<3",
     "pyarrow>=15.0.0",
     # Floor required because pyarrow >=21 needs numpy 2.x at runtime but does
     # not declare it. Without this bound nothing pushes numpy upwards and the

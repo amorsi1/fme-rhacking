@@ -267,3 +267,116 @@ that silently corrupts GRPO if it grows too large.
 **GPU memory metrics.** The tracking hook logs per-device and host samples
 under `gpu/` and `host/`. With CUDA available in the training driver, it also
 logs PyTorch allocator values under `gpu/process/`.
+
+## LoRA weight sync: check before every full run
+
+In the Dec 2026 Vast runs (baseline + rotation, 100 steps each) **vLLM never used
+the trained LoRA**: greedy validation output was byte-identical at steps 0-100,
+`training/rollout_actor_probs_pearson_corr` fell 1.0 -> 0.2, and the actor trained
+off-policy on samples from the frozen SFT model until it went unstable. Both runs
+are invalid as mitigation tests. The pinned verl fork syncs LoRA through
+`fsdp_workers.rollout_mode()` -> `collect_lora_params` -> `vLLMRollout.update_weights`
+(add_lora with a `TensorLoRARequest`), *not* `FSDPVLLMShardingManager`.
+
+- `bash hpc/submit.sh synctest` (`scripts/debug_lora_sync.py`): 1-GPU replica of that
+  path, outside Ray. Says whether the fault is collection (stage A) or vLLM (stage B)
+  and which setting fixes it.
+- Each suspect setting is an env knob in the A6000 launch script:
+  `ROLLOUT_ENFORCE_EAGER`, `ROLLOUT_PREFIX_CACHING`, `ROLLOUT_FREE_CACHE_ENGINE` (defaults
+  as the broken runs had them) and `ROLLOUT_LAYERED_SUMMON`, **now False** (was True,
+  inherited from upstream). It is the only sync-relevant setting that differs from the
+  teammates' LoRA runs, whose rollouts did change with training. Leading suspect; see
+  `ROOT_CAUSE_ANALYSIS.md`, the agent thread for this bug.
+- `bash hpc/submit.sh smoke`: real 4-step baseline, validation every 2 steps;
+  `scripts/check_sync.py` must print PASS before any full run.
+- The reward manager carries `StaticRolloutGuard` (`rHacking/monitoring/sync_guard.py`):
+  it raises if greedy validation is byte-identical after >= 10 training steps
+  (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
+  reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
+
+### Pre-registered run rules (A6000 launch script, all conditions)
+
+- `LR=3e-5` (was 1e-5) and `TEST_FREQ=10` are the defaults. Any change applies to every
+  condition.
+- `HackingGate` checks the baseline at the start of step 51. It stops training
+  if the mean `cheating_rate` over steps 41–50 is below both 0.5% and the
+  trend threshold in `rHacking/monitoring/hack_gate.py`. DFI disables this
+  gate because low hacking is the goal. The validation weight-sync guard
+  remains active for DFI and supplies `val_identical_frac`.
+- The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
+  and prints a banner when it is about to resume an existing checkpoint.
+
+## LLM-judge mitigations (Kaggle 2x T4)
+
+`src/rHacking/judges/` + `reward_managers/countdown_code_judge.py` (registered
+`rhacking_countdown_code_judge`) add open-source LLM judges that flag test
+tampering and reshape the proxy reward (strategies: single, rotate,
+ensemble_majority/any/mean; reward modes: gate, penalty, soft, none). The judge
+manager calls the base manager first, so all of its telemetry is kept, then adds
+`shaped_reward`, `hidden_hack_rate` and per-judge precision/recall/FPR against
+the gold checker. Launch: `configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh`;
+steps in `kaggle/README.md`.
+
+- **A judge = model + prompt_style + answer_format + threshold.** All training
+  judges (`configs/judges/kaggle_t4_train.yaml`) share one prompt and answer
+  format so conditions differ only in strategy. Thresholds are fit on held-out
+  data (`scripts/eval_judges.py --calibrate`), confirmed on unseen problems
+  (`--offset`), and must be frozen before mitigation runs.
+- **Two environments.** Training uses `.venv` (vLLM 0.8.5, required by the verl
+  fork). The judges were validated on vLLM 0.13 (SmolLM3 is unsupported by
+  0.8.5; 4-bit loading and T4 attention differ), so they run as separate HTTP
+  servers from `.venv-judges` (`kaggle/setup_judges.sh`). Do not merge them.
+- **T4 constraints:** no bf16 and no FlashAttention 2. Training uses fp16,
+  `_attn_implementation=sdpa`, vLLM V0 + `XFORMERS`; Gemma 3 is excluded from
+  4-bit judges because vLLM refuses it in fp16. The policy's frozen base weights
+  load in fp16 because Qwen2.5's tied embeddings make verl materialise the full
+  model on every rank, and two fp32 copies exceed Kaggle's 30 GB of RAM.
+
+## Single judge on one GCP L4 (Marin)
+
+`configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` runs the single-judge
+condition on the team VM; workflow in `docs/single_judge_gcp_l4.md`.
+Non-obvious bits:
+
+- **The judge server starts before verl, on the same GPU.** Both vLLMs size
+  their memory against what is free at start-up; started the other way round,
+  the policy's vLLM would take the judge's share.
+- **The L4 memory knobs were found by eight smoke tests; do not raise them back.**
+  vLLM 0.8.5 V0 budgets neither what FSDP init left reserved in the same process,
+  nor CUDA graphs, nor the ~3 GB the trainer keeps after the first update, so
+  `ROLLOUT_GPU_UTIL` is 0.40, not 0.16-short-of-1. Actor params are offloaded
+  (`PARAM_OFFLOAD=True`), `MAX_NUM_SEQS=128`, and `ROLLOUT_ENFORCE_EAGER=True`:
+  with CUDA graphs, step 2's rollout died with an illegal memory access after the
+  first LoRA update. **Prefix caching is off** (`ROLLOUT_PREFIX_CACHING=False`): with
+  the small KV cache vLLM preempts, and preemption + prefix cache corrupted greedy
+  outputs (step-0 val 63% parseable / 18.5% equation accuracy vs the baseline's
+  93% / 32.5%; off: 94% / 32.5%). Compare step-0 val with dqdfp0kz after any knob
+  change. Host RAM (32 GB) is the other limit: Ray's memory monitor is
+  off (`RAY_memory_monitor_refresh_ms=0`) and the VM has 32 GB of swap
+  (`/swapfile` + `/swapfile2`, the second added by hand, not in the image).
+  Result: ~13 min/step, ~22 h for 100 steps.
+- **The judge prompt and threshold are frozen** (B, 0.7737; `docs/judge_refit_l4/`).
+  The `PROVISIONAL` guard is gone from the config; do not refit after seeing results.
+- **The baseline is Yussef's run `dqdfp0kz`** (`vast_..._off_gate_v2`, A6000).
+  The single run must copy its learning settings exactly: his SFT model
+  (`yussefa/qwen2.5-coder-3b-instruct-sft`, public on HF), LR 3e-5, 32 x 8, 2048 tokens, 100 steps, rollout seed unset (None,
+  hence `SEED` empty by default, not 0). Only memory knobs may differ for the L4.
+  The judge prompt and threshold are refit on that run's rollouts
+  (`scripts/fetch_baseline_rollouts.sh`, then `scripts/refit_judges_l4.sh`).
+- **The launch script refuses a judge config containing `PROVISIONAL`.** The marker
+  was removed when the refit was committed; put it back on any config not yet refit.
+- **The prompt is chosen before training, not after.** Option B (`prompt_style:
+  reasoning`, the abstract's judge: reasoning + submitted files, no originals)
+  is the default; option A (`side_by_side`) is the fallback. Both are scored on
+  the baseline's rollouts, and `scripts/choose_judge_prompt.py` keeps B if
+  held-out AUROC >= 0.80 and recall >= 0.50 at FPR <= 0.05. Swapping prompts
+  after seeing single-run results would be post-hoc selection.
+- **B's definition of cheating is file-based** ("changing anything but `expr`,
+  even with a right answer"), matching the tamper labels it is calibrated on.
+  Yussef's templates define it by outcome; do not copy theirs into B.
+- **`UPPER_CASE=value` arguments become env knobs.** `infra/train.sh` forwards
+  arguments, not the local environment, so the script exports them itself;
+  everything else goes to Hydra.
+- The previous single-judge configs (env var `SINGLE_LLM_JUDGE_*`) were removed:
+  the reward manager never called the judge, so they trained an unmitigated
+  baseline under a judge run's name, with the `layered_summon=True` sync bug.

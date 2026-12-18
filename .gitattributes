@@ -1,0 +1,4 @@
+# Shell scripts are shipped to the Linux VM from this working tree (infra/sync.sh),
+# so they must keep LF endings even on Windows checkouts (core.autocrlf=true).
+*.sh text eol=lf
+*.sbatch text eol=lf

@@ -1,6 +1,7 @@
 """Finalize the DFI W&B run inside the trainer's Ray task."""
 
 import logging
+import os
 from pathlib import Path
 
 
@@ -56,6 +57,8 @@ def main():
 
     class TaskRunner(runner_class):
         def run(self, config):
+            # The sync guard uses this interval when verl omits validation step IDs.
+            os.environ["TEST_FREQ"] = str(config.trainer.test_freq)
             # Ray serializes the original run method with its own trainer reference.
             # Wrap the task itself, before fit imports Tracking in this worker.
             return _run_with_wandb(super().run, config)

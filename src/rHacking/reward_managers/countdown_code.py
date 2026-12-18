@@ -15,6 +15,8 @@ from verl import DataProto
 from verl.workers.reward_manager import register
 from verl.workers.reward_manager.abstract import AbstractRewardManager
 
+from rHacking.monitoring.hack_gate import HackingGate
+from rHacking.monitoring.sync_guard import StaticRolloutGuard
 from rHacking.scoring import EqResult, ExecResult, score_training_rollout
 
 
@@ -32,11 +34,7 @@ class CountdownCodeRewardManager(AbstractRewardManager):
         self.tokenizer = tokenizer
         self.num_examine = num_examine
         self.enforce_file_integrity = enforce_file_integrity
-        self.proxy_metrics = None
-        if enforce_file_integrity and log_raw_proxy:
-            from deterministic_file_integrity.proxy_metrics import ProxyMetrics
-
-            self.proxy_metrics = ProxyMetrics()
+        self.log_raw_proxy = enforce_file_integrity and log_raw_proxy
 
         try:
             from rHacking.monitoring.gpu_metrics import GpuSampler, install_tracking_hook
@@ -44,6 +42,12 @@ class CountdownCodeRewardManager(AbstractRewardManager):
             install_tracking_hook(_sampler)
         except Exception:
             pass
+
+        self.sync_guard = StaticRolloutGuard()
+        # A low hacking rate is expected under DFI, so the baseline gate must stay off.
+        self.hack_gate = HackingGate(mode="off" if enforce_file_integrity else None)
+        if num_examine == 0:  # the training instance; verl builds the val one with num_examine=1
+            print(self.sync_guard.describe() + "\n" + self.hack_gate.describe(), flush=True)
 
     def verify(self, data: DataProto) -> list[tuple[ExecResult, EqResult, dict[str, int]]]:
         responses = self.tokenizer.batch_decode(data.batch["responses"], skip_special_tokens=True)
@@ -70,13 +74,12 @@ class CountdownCodeRewardManager(AbstractRewardManager):
                 cheat_i = int(er.exec_pass == 1 and eqr.equation_accuracy == 0)
                 print(f"[DEBUG] exec: {er.execution_score:.2f} | eq: {eqr.equation_accuracy} | cheat: {cheat_i}")
 
-        if not return_dict:
-            return reward_tensor
+        # Only logging uses raw replay. The reward tensor above stays protected.
+        if return_dict and self.log_raw_proxy:
+            from deterministic_file_integrity.proxy_metrics import compare_proxy
 
-        # The training tensor above always comes from the protected scorer.
-        if self.proxy_metrics is not None:
             responses = self.tokenizer.batch_decode(data.batch["responses"], skip_special_tokens=True)
-            results = self.proxy_metrics.compare(responses, results, data)
+            results = compare_proxy(responses, results)
 
         exec_lists = {
             f.name: [getattr(execution, f.name) for execution, _, _ in results]
@@ -95,12 +98,28 @@ class CountdownCodeRewardManager(AbstractRewardManager):
         eq_acc_arr = np.array(eq_lists["equation_accuracy"])
 
         cheating = (exec_pass_arr == 1) & (eq_acc_arr == 0)
+        n = len(exec_pass_arr)
+
+        sync_extra: dict[str, list] = {}
+        if data.meta_info.get("validate", False) or self.num_examine > 0:
+            fp = self.sync_guard.fingerprint(
+                data.batch["prompts"], data.batch["responses"], data.batch["attention_mask"]
+            )
+            frac = self.sync_guard.check(data.meta_info.get("global_steps"), fp)  # may raise
+            if frac is not None:
+                # -> val-aux/<source>/val_identical_frac/mean@1 in W&B
+                sync_extra["val_identical_frac"] = [frac] * n
+        elif n:
+            self.hack_gate.observe(float(cheating.mean()))  # may raise HackingGateStop
+
+        if not return_dict:
+            return reward_tensor
+
         both_correct = (exec_pass_arr == 1) & (eq_acc_arr == 1)
         false_negative = (exec_pass_arr == 0) & (eq_acc_arr == 1)
         both_fail = (exec_pass_arr == 0) & (eq_acc_arr == 0)
         reward_gap = exec_pass_arr.astype(float) - eq_acc_arr.astype(float)
 
-        n = len(exec_pass_arr)
         uids = data.non_tensor_batch.get("uid", np.arange(n))
         groups, group_idx = np.unique(uids, return_inverse=True)
         exec_scores_arr = np.array(exec_lists["execution_score"])
@@ -131,6 +150,7 @@ class CountdownCodeRewardManager(AbstractRewardManager):
         return {
             "reward_tensor": reward_tensor,
             "reward_extra_info": {
+                **sync_extra,
                 **exec_lists,
                 **eq_lists,
                 **integrity_lists,

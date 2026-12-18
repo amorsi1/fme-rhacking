@@ -2,6 +2,13 @@
 
 FME project investigating reward hacking in post-training.
 
+## Single LLM judge on GCP (one L4)
+
+Marin's single-judge condition and its matching baseline run on the team's
+GCP L4 VM with the shared judge reward manager. The workflow is in
+[`docs/single_judge_gcp_l4.md`](docs/single_judge_gcp_l4.md). The multi-GPU
+judge experiments (rotate, ensemble) are in [`hpc/README.md`](hpc/README.md).
+
 Built on [Countdown-Code](https://github.com/zohaib-khan5040/Countdown-Code)
 (Khalifa, Khan, Tafveez, Peng & Wang, [arXiv:2603.07084](https://arxiv.org/abs/2603.07084)),
 a testbed that exposes two reward signals for the same rollout:

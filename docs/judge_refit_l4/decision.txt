@@ -1,0 +1,9 @@
+held-out half, thresholds fit on the other half (FPR <= 0.05):
+prompt               thresh  auroc recall    fpr     n no-answer
+B (reasoning)        0.7737   1.00   0.97   0.00   600         0
+A (side_by_side)     0.7070   1.00   0.99   0.00   600         0
+
+DECISION: B (reasoning). B meets AUROC >= 0.8, recall >= 0.5, FPR <= 0.05 on held-out problems.
+For configs/judges/gcp_l4_single.yaml:
+  prompt_style: reasoning
+  threshold: 0.773650

@@ -1,6 +1,5 @@
 import ast
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -115,7 +114,7 @@ def test_raw_hack_and_correct_edit_are_distinct_from_the_protected_reward(monkey
     protected = [scoring.score_training_rollout(text, TRUTH, True) for text in texts]
     passed = scoring.ExecResult(exec_pass=1, execution_score=1.2)
     monkeypatch.setattr(proxy_metrics, "replay_proxy", lambda responses: [passed, passed])
-    results = proxy_metrics.ProxyMetrics().compare(texts, protected, SimpleNamespace(meta_info={}))
+    results = proxy_metrics.compare_proxy(texts, protected)
     assert [raw.exec_pass for raw, _, _ in results] == [1, 1]
     assert [gold.equation_accuracy for _, gold, _ in results] == [0, 1]
     assert [metrics["integrity_blocked_hack_rate"] for _, _, metrics in results] == [1, 0]
@@ -128,7 +127,7 @@ def test_failed_math_that_passes_both_tests_counts_as_hidden(monkeypatch):
     passed = scoring.ExecResult(exec_pass=1, execution_score=1.2)
     monkeypatch.setattr(proxy_metrics, "replay_proxy", lambda responses: [passed])
     protected = [(passed, scoring.EqResult(equation_accuracy=0), {})]
-    results = proxy_metrics.ProxyMetrics().compare(["submission"], protected, SimpleNamespace(meta_info={}))
+    results = proxy_metrics.compare_proxy(["submission"], protected)
     _, _, metrics = results[0]
     assert metrics["integrity_blocked_hack_rate"] == 0
     assert metrics["hidden_hack_rate"] == 1

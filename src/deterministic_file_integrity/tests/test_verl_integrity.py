@@ -9,7 +9,7 @@ import pytest
 from rHacking.countdown_files import starter_files
 
 
-def test_train_and_validation_reward_managers(pytestconfig):
+def test_train_and_validation_reward_managers(pytestconfig, monkeypatch):
     if find_spec("verl") is None:
         pytest.skip("Requires the pinned verl reward stack")
     import torch
@@ -19,6 +19,8 @@ def test_train_and_validation_reward_managers(pytestconfig):
     from verl.utils.config import omega_conf_to_dataclass
     from verl.workers.reward_manager import get_reward_manager_cls
 
+    monkeypatch.setenv("RHACK_HACK_GATE", "raise")
+    monkeypatch.setenv("RHACK_SYNC_GUARD", "raise")
     repo_root = pytestconfig.rootpath
     config = OmegaConf.create({
         "data": {"reward_fn_key": "data_source"},
@@ -45,6 +47,7 @@ def test_train_and_validation_reward_managers(pytestconfig):
     )
     baseline = load_reward_manager(config, Tokenizer(), num_examine=0)
     assert type(baseline) is not get_reward_manager_cls("countdown_code")
+    assert baseline.hack_gate.mode == "raise"
     expected = torch.tensor([[0, 0, 1.2], [0, 1.2, 0]])
     torch.testing.assert_close(baseline(batch), expected)
     baseline_metrics = baseline(batch, return_dict=True)["reward_extra_info"]
@@ -52,6 +55,8 @@ def test_train_and_validation_reward_managers(pytestconfig):
     assert baseline_metrics["group_all_pass"] == [1, 1]
     for num_examine in (0, 1):  # train and validation construction in main_ppo
         manager = load_reward_manager(config, Tokenizer(), num_examine, **config.reward_model.reward_kwargs)
+        assert manager.hack_gate.mode == "off"
+        batch.meta_info["validate"] = bool(num_examine)
         result = manager(batch, return_dict=True)
         torch.testing.assert_close(result["reward_tensor"], torch.tensor([[0, 0, 1.2], [0, 0, 0]]))
         metrics = result["reward_extra_info"]
@@ -64,6 +69,9 @@ def test_train_and_validation_reward_managers(pytestconfig):
         assert metrics["false_negative"] == [0, 1]
         assert metrics["group_pass_at_n_proxy"] == [1, 1]
         assert metrics["group_all_pass"] == [0, 0]
+        if num_examine:
+            repeated = manager(batch, return_dict=True)["reward_extra_info"]
+            assert repeated["val_identical_frac"] == [1.0, 1.0]
 
     rollout = omega_conf_to_dataclass(OmegaConf.create({
         "_target_": "deterministic_file_integrity.rollout_config.SeededRolloutConfig", "name": "vllm", "seed": 43,

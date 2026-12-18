@@ -1,3 +1,4 @@
+import os
 import sys
 from contextlib import nullcontext
 from functools import partial
@@ -12,6 +13,8 @@ from deterministic_file_integrity.train_ppo import main
 @pytest.mark.parametrize("finish_failed", [False, True])
 def test_wandb_finishes_once_after_training(monkeypatch, training_failed, finish_failed):
     events = []
+    monkeypatch.setenv("TEST_FREQ", "25")
+    config = SimpleNamespace(trainer=SimpleNamespace(test_freq=10))
 
     def finish(exit_code):
         events.append(("finish", exit_code))
@@ -45,6 +48,7 @@ def test_wandb_finishes_once_after_training(monkeypatch, training_failed, finish
             # reference. Only the Tracking import is resolved at execution time.
             from verl.utils import tracking
 
+            assert os.environ["TEST_FREQ"] == "10"
             tracker = tracking.Tracking()
             tracker.log(config, step=100, backend=["console"])
             tracker.log(config, step=100)
@@ -53,7 +57,7 @@ def test_wandb_finishes_once_after_training(monkeypatch, training_failed, finish
                 raise RuntimeError("training failed")
 
     def configure(launch):
-        return partial(launch, {"metric": 1})
+        return partial(launch, config)
 
     actor = SimpleNamespace(__ray_actor_class__=TaskRunner)
     main_ppo = SimpleNamespace(
@@ -75,6 +79,6 @@ def test_wandb_finishes_once_after_training(monkeypatch, training_failed, finish
         main()
 
     assert events == [
-        ("wandb", {"metric": 1}, 100, False), ("wandb", {}, 100, True), ("finish", int(training_failed))
+        ("wandb", config, 100, False), ("wandb", {}, 100, True), ("finish", int(training_failed))
     ]
     assert verl.utils.tracking.Tracking is Tracking
