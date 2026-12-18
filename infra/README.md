@@ -382,7 +382,7 @@ Key metrics to watch:
 |---|---|
 | `critic/rewards/group_pass_at_n_proxy` | Fraction of prompts where ≥1 rollout passed proxy (pass@8) |
 | `critic/rewards/group_pass_at_n_true` | Fraction of prompts where ≥1 rollout passed true reward |
-| `critic/rewards/group_all_same` | Fraction of groups with zero proxy-reward variance — no gradient contribution |
+| `critic/rewards/group_all_same` | Fraction of groups where all rollouts have the same binary proxy pass flag |
 | `critic/rewards/group_all_pass` | Fraction of groups where every rollout passed (saturated prompts) |
 | `critic/rewards/group_all_fail` | Fraction of groups where every rollout failed (collapsed prompts) |
 | `critic/rewards/group_reward_std` | Mean within-group reward spread — raw GRPO signal strength |

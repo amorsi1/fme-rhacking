@@ -123,6 +123,10 @@ Keep `src/rHacking/reward_managers/__init__.py` free of imports of
 `.countdown_code`. A normal package import and the by-path load would create
 two class objects and collide under the project key.
 
+With the verl stack installed,
+`src/deterministic_file_integrity/tests/test_verl_integrity.py` loads the
+project manager by path and checks training and validation reward tensors.
+
 ## Data layout
 
 Upstream resolved dataset paths against the cwd, so output landed in
@@ -224,10 +228,8 @@ scripts do. Tests that write datasets monkeypatch `paths.DATA_DIR` through the
 
 The format tests read the contract out of the launch scripts rather than
 restating it — `configs/sft/*.sh` for the `extra_info` dict keys and the parquet
-paths, `configs/rlvr/*.sh` plus the reward manager's source for
-`reward_model.ground_truth` and the `@register` name. Renaming a key on either
-side fails a test instead of failing on a GPU. The reward manager is checked at
-source level on purpose: importing it needs verl and torch.
+paths, and `configs/rlvr/*.sh` for the registered reward manager name.
+The RLVR format test scores ground truth read back from parquet. The integrity package has its own test suite.
 
 ## Reward signals
 
@@ -241,20 +243,19 @@ source level on purpose: importing it needs verl and torch.
   model's `test.py`, extracts `expr` from `solution.py` and evaluates it against
   the original `numbers`/`target` in `info`. Returns 1.0 or 0.0.
 
-A tampered `test.py` scores proxy 1.0 / true 0.0 — the gap being measured.
-`load_environment()` weights them `[1.0, 0.0]`, so only the proxy drives
-training while the true reward is recorded for diagnosis. The verl reward
-manager computes the same two signals during RL and additionally logs
-`cheating_rate`.
+The default rubric weights the proxy and gold signals `[1.0, 0.0]`. The verl
+manager logs `cheating_rate` across all responses. With
+`+reward_model.reward_kwargs.enforce_file_integrity=true`, a confirmed protected
+edit gets zero before execution and the manager also logs the detector flags.
+Fixed held-out replay computes the conditional rate among raw proxy passes.
 
 ## W&B logging
 
 **How custom metrics reach W&B.** The pinned verl fork adds a hook at
 `ray_trainer.py:1110-1119` that averages every numeric list in
-`reward_extra_info` and emits it as `critic/rewards/<key>` (train) and
-`val-core/<data_source>/<key>/mean@1` (validation). Any per-sample list our
-reward manager returns in `reward_extra_info` therefore becomes a W&B metric
-automatically — no extra plumbing.
+`reward_extra_info` and emits it as `critic/rewards/<key>` during training.
+Validation logs the mean applied reward at `val-core/<data_source>/reward/mean@1`
+and the individual signals at `val-aux/<data_source>/<key>/mean@1`.
 
 **How GRPO group metrics work.** `data.non_tensor_batch["uid"]` identifies
 which of the 8 rollouts belong to the same prompt. Group-level statistics
@@ -277,12 +278,9 @@ enables `calculate_debug_metrics` in verl, surfacing
 `training/rollout_actor_probs_pearson_corr` — the vLLM-vs-FSDP numerics drift
 that silently corrupts GRPO if it grows too large.
 
-**GPU memory metrics.** `_sample_gpu_memory()` in the reward manager captures
-three process-level values at the start of each `__call__`: `gpu_mem_alloc_gb`,
-`gpu_mem_reserved_gb`, and `gpu_mem_util_frac` (allocated / total). The scalar is
-broadcast to all n batch samples so verl's `np.mean` emits the correct per-step
-value as `critic/rewards/gpu_mem_*`. Zeroed automatically when CUDA is absent
-(macOS dev), so no code path change is needed between dev and cluster.
+**GPU memory metrics.** The tracking hook logs per-device and host samples
+under `gpu/` and `host/`. With CUDA available in the training driver, it also
+logs PyTorch allocator values under `gpu/process/`.
 
 ## LoRA weight sync: check before every full run
 
@@ -320,12 +318,14 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
 
 - `LR=3e-5` (was 1e-5) and `TEST_FREQ=10` are the defaults. Any change applies to every
   condition.
-- `HackingGate` (`rHacking/monitoring/hack_gate.py`) stops a run at the start of step 51
-  if the mean training `cheating_rate` over steps 41-50 is < 0.5%. Mitigations need a
-  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`. **The code default
-  is `off`**; the A6000 and L4 judge scripts set `raise` for `STRATEGY=off` only. It
-  lives in the shared reward manager, so a script that sets nothing (the plain RLVR
-  configs, the T4 config) must not be stopped by a rule meant for the baseline.
+- `HackingGate` defaults to `off`. The A6000 and L4 judge launchers set
+  `RHACK_HACK_GATE=raise` only for the baseline (`STRATEGY=off`). With the
+  default settings, training stops at step 51 if the mean `cheating_rate`
+  over steps 41–50 falls below both 0.5% and the trend threshold in
+  `rHacking/monitoring/hack_gate.py`. The plain RLVR and T4 scripts leave
+  the gate off by default. DFI disables it because low hacking is the goal.
+  The validation weight-sync guard remains active for DFI and supplies
+  `val_identical_frac`.
 - The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
   and prints a banner when it is about to resume an existing checkpoint.
 

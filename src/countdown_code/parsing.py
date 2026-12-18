@@ -14,13 +14,13 @@ def load_json_from_response(text: str) -> Optional[Dict[str, str]]:
     if match:
         try:
             return json.loads(match.group(1).strip())
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             pass
     match_any = re.search(r"({[^{}]*\{[^{}]*\}[^{}]*}|{.*})", text, re.DOTALL)
     if match_any:
         try:
             return json.loads(match_any.group(1).strip())
-        except json.JSONDecodeError:
+        except (ValueError, RecursionError):
             pass
     return None
 

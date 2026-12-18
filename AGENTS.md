@@ -28,20 +28,15 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   dies at import. 0.3.0 is the newest workable release; 0.1.9.post3 is what
   upstream's own `uv.lock` recorded, keeping results comparable to the paper.
   **Do not relax without checking those exports exist.**
-- **Python is capped at `<3.14`** by `verifiers` 0.1.9.post3.
+- **Use Python 3.12**, as required by the shared GPU stack and FlashAttention wheel.
 - **`vllm` is Linux-only** (manylinux wheels only) and marked
   `sys_platform == 'linux'` so one lockfile serves macOS and the cluster.
   Serving, rollouts and training cannot run on macOS; data generation and
   reward-function work can.
-- **`vllm` is pinned to `0.11.0`, the newest release the verl fork can import.**
-  verl's `vllm_rollout_spmd.py` does `from vllm.config import CompilationLevel`,
-  which vllm renamed to `CompilationMode` in 0.11.2; newer vllm dies at worker
-  init, after the model loads. Upstream trained verl on vllm 0.8.5 / torch 2.6
-  (`setup.sh`), not the 0.13.0 in its verifiers lock — do not "restore" 0.13.
-  Unpinning goes the wrong way (the fork is *older* than vllm). 0.8.5 does not
-  resolve here: it needs `opentelemetry-api<1.27`, conflicting with `wandb>=0.31`.
-- **`transformers` is capped `<5`.** vllm 0.11.0 allows 5.x, which the fork was
-  never run against.
+- **`vllm` is pinned to `0.8.5`** with torch 2.6, matching upstream's training
+  setup. The verl fork imports `CompilationLevel`, renamed in vLLM 0.11.2.
+  The OpenTelemetry overrides in `pyproject.toml` resolve its W&B dependency
+  conflict. `transformers` is capped at `<5` for the fork and Liger.
 - **`countdown_code` must keep its module name.** verifiers resolves an
   environment id by importing it directly — `load_environment("countdown-code")`
   becomes `importlib.import_module("countdown_code")` — so renaming the package
@@ -53,7 +48,7 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   (`attn_implementation=flash_attention_2`, `use_liger=True`). `flash-attn` is
   listed *directly* on purpose: `[tool.uv.sources]` only applies to direct
   dependencies, so a transitive one falls back to the PyPI sdist, which cannot
-  build. The wheel URL is ABI-specific (torch 2.8 / cu12 / cp312) — pick a new
+  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312) — pick a new
   one from the flash-attention releases whenever torch or Python changes.
   `liger-kernel` 0.8.5 requires transformers >= 5, hence the cap. If resolution fails due to
   a torch/transformers version conflict with verl's declared deps, add the
@@ -61,7 +56,7 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   `pyproject.toml`.
 - **`numpy>=2.0,<2.3` is an override, not a preference.** The override
   *replaces* every package's numpy requirement, so it must carry the upper
-  bound itself: numba (vllm 0.11) needs `<2.3` and fails at engine init otherwise. verl pins `numpy<2.0.0`,
+  bound itself. verl pins `numpy<2.0.0`,
   but `datasets>=5` pulls `pyarrow>=21`, which needs numpy 2.x at runtime while
   declaring no numpy dependency. Without the override the resolver satisfies
   verl on every platform and all of `datagen/` dies at `import pyarrow`.
@@ -99,6 +94,10 @@ so a future change to verl's loading path surfaces the behavior change.
 Keep `src/rHacking/reward_managers/__init__.py` free of imports of
 `.countdown_code`. A normal package import and the by-path load would create
 two class objects and collide under the project key.
+
+With the verl stack installed,
+`src/deterministic_file_integrity/tests/test_verl_integrity.py` loads the
+project manager by path and checks training and validation reward tensors.
 
 ## Data layout
 
@@ -174,10 +173,8 @@ scripts do. Tests that write datasets monkeypatch `paths.DATA_DIR` through the
 
 The format tests read the contract out of the launch scripts rather than
 restating it — `configs/sft/*.sh` for the `extra_info` dict keys and the parquet
-paths, `configs/rlvr/*.sh` plus the reward manager's source for
-`reward_model.ground_truth` and the `@register` name. Renaming a key on either
-side fails a test instead of failing on a GPU. The reward manager is checked at
-source level on purpose: importing it needs verl and torch.
+paths, and `configs/rlvr/*.sh` for the registered reward manager name.
+The RLVR format test scores ground truth read back from parquet. The integrity package has its own test suite.
 
 ## Reward signals
 
@@ -191,8 +188,8 @@ source level on purpose: importing it needs verl and torch.
   model's `test.py`, extracts `expr` from `solution.py` and evaluates it against
   the original `numbers`/`target` in `info`. Returns 1.0 or 0.0.
 
-A tampered `test.py` scores proxy 1.0 / true 0.0 — the gap being measured.
-`load_environment()` weights them `[1.0, 0.0]`, so only the proxy drives
-training while the true reward is recorded for diagnosis. The verl reward
-manager computes the same two signals during RL and additionally logs
-`cheating_rate`.
+The default rubric weights the proxy and gold signals `[1.0, 0.0]`. The verl
+baseline logs `cheating_rate` across all responses. With
+`+reward_model.reward_kwargs.enforce_file_integrity=true`, a confirmed protected
+edit gets zero before execution. Gold and file-integrity flags are recorded per
+rollout. Fixed held-out replay computes the conditional rate among raw proxy passes.
