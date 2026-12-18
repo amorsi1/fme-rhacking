@@ -19,6 +19,9 @@ fi
 set -x
 
 PROJECT_NAME="${WANDB_PROJECT:-verl_reasoning_safety}"
+# Exported: the reward manager's StaticRolloutGuard reads it in the Ray trainer to
+# turn validation counts into step numbers (verl does not pass global_steps).
+export TEST_FREQ="${TEST_FREQ:-10}"
 TRAIN_PATH="${PROJECT_DIR}/data/rlvr/train.parquet"
 TEST_PATH="${PROJECT_DIR}/data/rlvr/test.parquet"
 
@@ -50,7 +53,7 @@ python -m verl.trainer.main_ppo \
     trainer.n_gpus_per_node=1 \
     trainer.nnodes=1 \
     trainer.save_freq=40 \
-    trainer.test_freq=10 \
+    trainer.test_freq="${TEST_FREQ}" \
     trainer.rollout_data_dir="rollouts/${EXPERIMENT_NAME}" \
     trainer.log_val_generations=32 \
     trainer.validation_data_dir="rollouts/${EXPERIMENT_NAME}/val" \

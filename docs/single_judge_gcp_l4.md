@@ -155,7 +155,9 @@ VM_RUN bash fme-rhacking/infra/launch_remote.sh configs/rlvr/run_qwen2.5-coder-3
 
 The hack gate is off for mitigation runs (a working judge keeps hacking low on
 purpose). Without `--no-shutdown`, the VM archives to GCS and stops itself at
-the end.
+the end. `launch_remote.sh` archives strictly by default (`STRICT_ARCHIVE=1`): if
+any upload fails, the VM stays up so nothing is lost, and keeps billing until
+you stop it. Fetch with `bash infra/fetch.sh --from-gcs --completed-only`.
 
 ### 5. Extend to 150 steps? (VM, rule fixed before the run)
 

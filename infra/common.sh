@@ -19,3 +19,10 @@ GCLOUD_SSH=(gcloud compute ssh "${GCP_INSTANCE}"
 RSYNC_SSH="ssh -i ${HOME}/.ssh/google_compute_engine \
 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR \
 -o 'ProxyCommand=gcloud compute start-iap-tunnel ${GCP_INSTANCE} 22 --listen-on-stdin --project=${GCP_PROJECT} --zone=${GCP_ZONE}'"
+
+# Transport for sync.sh / fetch.sh. rsync is the default; the tar + scp path
+# (Marin's) is for machines without a local rsync, such as Git Bash on Windows.
+# Force it with SYNC_METHOD=tar.
+use_tar_transport() {
+    [[ "${SYNC_METHOD:-}" == "tar" ]] || ! command -v rsync >/dev/null 2>&1
+}

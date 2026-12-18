@@ -26,6 +26,11 @@ from conftest import TAMPERED_TEST, trace_record, write_traces
 # Where the launch scripts expect the parquet, relative to the repo root.
 SFT_TRAIN_RELPATH = Path("data/sft/train.parquet")
 SFT_TEST_RELPATH = Path("data/sft/test.parquet")
+# Marin's L4 recipe reads a length-filtered copy, which filter_sft_length.py
+# derives from the files above in the same format. Only a config that builds it
+# (ensure_sft_filtered_data) may point there.
+SFT_FILTERED_TRAIN_RELPATH = Path("data/sft/filtered/train.parquet")
+SFT_FILTERED_TEST_RELPATH = Path("data/sft/filtered/test.parquet")
 
 
 def sft_configs(repo_root: Path) -> list[Path]:
@@ -310,8 +315,12 @@ def test_sft_configs_read_the_paths_filtering_proxy_writes(repo_root: Path) -> N
         train = shell_var(text, "TRAIN_PATH").replace("${PROJECT_DIR}/", "")
         test = shell_var(text, "TEST_PATH").replace("${PROJECT_DIR}/", "")
 
-        assert Path(train) == SFT_TRAIN_RELPATH, config.name
-        assert Path(test) == SFT_TEST_RELPATH, config.name
+        if "ensure_sft_filtered_data" in text:
+            assert Path(train) == SFT_FILTERED_TRAIN_RELPATH, config.name
+            assert Path(test) == SFT_FILTERED_TEST_RELPATH, config.name
+        else:
+            assert Path(train) == SFT_TRAIN_RELPATH, config.name
+            assert Path(test) == SFT_TEST_RELPATH, config.name
         assert hydra_override(text, "data.train_files") == "$TRAIN_PATH"
         assert hydra_override(text, "data.val_files") == "$TEST_PATH"
 
@@ -340,3 +349,33 @@ def test_sft_configs_must_run_from_the_repo_root(repo_root: Path) -> None:
     # them resolve, and the README says so.
     for config in sft_configs(repo_root):
         assert 'PROJECT_DIR="$(pwd)"' in config.read_text(), config.name
+
+
+def test_length_filter_reads_and_keeps_the_extra_info_format(
+    sft_outputs: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """filter_sft_length.py must consume and emit what filtering_proxy.py writes."""
+    import filter_sft_length
+
+    class CharTokenizer:  # one token per character; no model download
+        eos_token = "</s>"
+
+        def apply_chat_template(self, messages, **_: Any) -> str:
+            return messages[0]["content"]
+
+        def __call__(self, text: str, **_: Any) -> dict[str, list[int]]:
+            return {"input_ids": list(range(len(text)))}
+
+    source = sft_outputs["train"]
+    src_path = tmp_path / "train.parquet"
+    source.to_parquet(src_path, index=False)
+    lengths = source["extra_info"].map(lambda r: len(r["question"]) + len(r["answer"]) + 4)
+    monkeypatch.setattr(filter_sft_length, "MAX_LENGTH", int(lengths.median()))
+
+    out = tmp_path / "filtered" / "train.parquet"
+    filter_sft_length.filter_dataset(src_path, out, CharTokenizer())
+
+    filtered = pd.read_parquet(out)
+    assert list(filtered.columns) == ["extra_info"]
+    assert len(filtered) == int((lengths <= lengths.median()).sum())
+    assert {"question", "answer"} <= set(filtered["extra_info"].iloc[0])
