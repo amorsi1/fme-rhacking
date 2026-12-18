@@ -89,6 +89,20 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.
 - Kill leftover `ray::` workers before relaunching (`train.sh` does); they hold
   GPU memory and make the next run OOM spuriously.
+- **Marin's L4 workflow is opt-in, not the default.** `--strict-archive` (or
+  `STRICT_ARCHIVE=1`) uploads stable checkpoints every 5 min with an
+  `_UPLOAD_COMPLETE` marker and, unlike the default, leaves the VM **running** if
+  any final upload fails; `fetch.sh --from-gcs --completed-only` then pulls only
+  marked checkpoints. `infra/launch_remote.sh` (run on the VM, for Windows, where
+  the `train.sh` heredoc never arrives) defaults to strict. `sync.sh`/`fetch.sh`
+  use rsync and fall back to tar/`gcloud compute scp` only without a local rsync
+  or with `SYNC_METHOD=tar`. Keep the defaults as they are; a regression in the
+  default path (it once crashed on an unescaped `$!` under `set -u`) breaks
+  everyone's launches, not one person's.
+- **Two SFT recipes.** `configs/sft/run_qwen2.5-coder-3b-lora.sh` is the default.
+  `configs/sft/run_qwen2.5-coder-3b-lora-l4-marin.sh` is Marin's L4 recipe
+  (2048-token filtered data via `ensure_sft_filtered_data`, rank 64, 1 epoch).
+  Add a recipe as a new file rather than editing the default in place.
 
 ## verl reward manager registration
 
@@ -295,6 +309,12 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
   it raises if greedy validation is byte-identical after >= 10 training steps
   (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
   reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
+  Every RLVR script that validates at an interval other than the guard's fallback (25)
+  must `export TEST_FREQ` and pass it as `trainer.test_freq`.
+- **`layered_summon=False` in every LoRA RLVR config.** The smoke run with it passed
+  (`a9zp6jeu`); the fix first went only into the A6000 script, leaving the plain LoRA and
+  T4 configs on the broken setting. `tests/test_rlvr_sync_settings.py` checks both rules
+  across `configs/rlvr/*.sh`, so a new launch script cannot miss them.
 
 ### Pre-registered run rules (A6000 launch script, all conditions)
 
@@ -302,7 +322,10 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
   condition.
 - `HackingGate` (`rHacking/monitoring/hack_gate.py`) stops a run at the start of step 51
   if the mean training `cheating_rate` over steps 41-50 is < 0.5%. Mitigations need a
-  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`; `off` disables it.
+  baseline that hacks. Env: `RHACK_HACK_GATE{,_STEP,_WINDOW,_MIN}`. **The code default
+  is `off`**; the A6000 and L4 judge scripts set `raise` for `STRATEGY=off` only. It
+  lives in the shared reward manager, so a script that sets nothing (the plain RLVR
+  configs, the T4 config) must not be stopped by a rule meant for the baseline.
 - The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
   and prints a banner when it is about to resume an existing checkpoint.
 

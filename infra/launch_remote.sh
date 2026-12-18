@@ -8,9 +8,15 @@
 # and checkpoint sidecars) but without train.sh's `ssh <<REMOTE` heredoc: from
 # Windows, gcloud's plink never delivers that stdin, so train.sh hangs forever.
 # Arguments are passed through: UPPER_CASE=value knobs and Hydra overrides.
+#
+# Archival defaults to strict here (Marin's workflow): checkpoint sidecar with
+# _UPLOAD_COMPLETE markers, and the VM stays up if a final upload fails. Set
+# STRICT_ARCHIVE=0 in the --command to get train.sh's default behaviour instead.
 set -euo pipefail
 
-REPO="${HOME}/fme-rhacking"
+# The checkout this script lives in (GCP_REMOTE_DIR on the VM), not a fixed path.
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+STRICT_ARCHIVE="${STRICT_ARCHIVE:-1}"
 SESSION="training"
 
 NO_SHUTDOWN=0
@@ -44,16 +50,18 @@ mkdir -p logs
 
 ARGS="$(printf '%q ' "$@")"
 tmux new-session -d -s "${SESSION}" \
-  "bash -lc 'cd ${REPO} && source .env && source ${HOME}/.local/bin/env && source .venv/bin/activate && source infra/vm_env.sh && NO_SHUTDOWN=${NO_SHUTDOWN} bash infra/run_training.sh ${CONFIG_SCRIPT} ${ARGS}'"
+  "bash -lc 'cd ${REPO} && source .env && source ${HOME}/.local/bin/env && source .venv/bin/activate && source infra/vm_env.sh && NO_SHUTDOWN=${NO_SHUTDOWN} STRICT_ARCHIVE=${STRICT_ARCHIVE} bash infra/run_training.sh ${CONFIG_SCRIPT} ${ARGS}'"
 
-# Checkpoint sidecar: upload stable global_step_* directories every 5 minutes.
-nohup bash infra/sync_checkpoints.sh --watch >> logs/checkpoint_sync.log 2>&1 &
-echo "$!" > logs/checkpoint_sync.pid
+if [[ "${STRICT_ARCHIVE}" == "1" ]]; then
+    # Checkpoint sidecar: upload stable global_step_* directories every 5 minutes.
+    nohup bash infra/sync_checkpoints.sh --watch >> logs/checkpoint_sync.log 2>&1 &
+    echo "$!" > logs/checkpoint_sync.pid
+fi
 
 # Live-log sidecar: newest training log to gs://<bucket>/logs/live.log every 30 s.
 cat > /tmp/live_log_sync.sh <<'LOGSYNC'
 #!/usr/bin/env bash
-REPO="${HOME}/fme-rhacking"
+REPO="${REPO:?}"
 source "${HOME}/.local/bin/env"
 source "${REPO}/.env"
 while true; do
@@ -64,8 +72,8 @@ while true; do
     fi
 done
 LOGSYNC
-nohup bash /tmp/live_log_sync.sh >> logs/logsync.log 2>&1 &
+REPO="${REPO}" nohup bash /tmp/live_log_sync.sh >> logs/logsync.log 2>&1 &
 echo "$!" > logs/logsync.pid
 
-echo "Started '${CONFIG_SCRIPT} ${ARGS}' in tmux session '${SESSION}' (NO_SHUTDOWN=${NO_SHUTDOWN})."
+echo "Started '${CONFIG_SCRIPT} ${ARGS}' in tmux session '${SESSION}' (NO_SHUTDOWN=${NO_SHUTDOWN}, STRICT_ARCHIVE=${STRICT_ARCHIVE})."
 echo "Attach: tmux attach -t ${SESSION}    Log: ls -t logs/training_*.log | head -1"

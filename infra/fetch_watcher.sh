@@ -30,8 +30,9 @@ while true; do
     log "VM status: ${STATUS}"
 
     if [[ "${STATUS}" == "TERMINATED" ]]; then
-        log "VM terminated. Running fetch.sh --from-gcs ..."
-        bash "${SCRIPT_DIR}/fetch.sh" --from-gcs
+        # FETCH_FLAGS=--completed-only is set by `train.sh --strict-archive`.
+        log "VM terminated. Running fetch.sh --from-gcs ${FETCH_FLAGS:-}..."
+        bash "${SCRIPT_DIR}/fetch.sh" --from-gcs ${FETCH_FLAGS:-}
         log "Fetch complete."
         rm -f "${REPO_ROOT}/logs/fetch_watcher.pid"
         break

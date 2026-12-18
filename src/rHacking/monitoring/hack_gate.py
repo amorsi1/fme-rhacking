@@ -8,15 +8,18 @@ TREND x max(mean of the first WINDOW steps, BASE). A run that is clearly rising
 but not yet at MIN continues (ROOT_CAUSE_ANALYSIS.md #10-#11). BASE (the SFT
 model's rate) stops a zero early window from making any single late hack count.
 
-Only the baseline (STRATEGY=off) runs it by default: in a working mitigation run
-the judges keep cheating_rate low on purpose, and the gate would stop a success.
+Only the baseline (STRATEGY=off) runs it: in a working mitigation run the judges
+keep cheating_rate low on purpose, and the gate would stop a success. The code
+default is therefore off; the A6000 and L4 judge launch scripts turn it on for
+STRATEGY=off. A launch script that does not set RHACK_HACK_GATE (the plain RLVR
+configs, the Kaggle T4 config) never has a run stopped by it.
 
 The rule is fixed before the run (ROOT_CAUSE_ANALYSIS.md #7), so stopping is
 not a decision made after seeing results. The check runs at the *start* of step
 GATE_STEP + 1, after verl has saved step GATE_STEP's checkpoint (save_freq 25).
 
 Env:
-  RHACK_HACK_GATE=raise (default) | warn | off
+  RHACK_HACK_GATE=raise | warn | off (default)
   RHACK_HACK_GATE_STEP=50    RHACK_HACK_GATE_WINDOW=10    RHACK_HACK_GATE_MIN=0.005
   RHACK_HACK_GATE_TREND=3    RHACK_HACK_GATE_BASE=0.0012
 
@@ -41,7 +44,7 @@ class HackingGate:
                  window: Optional[int] = None, min_rate: Optional[float] = None,
                  trend: Optional[float] = None, base: Optional[float] = None) -> None:
         env = os.environ.get
-        self.mode = (mode or env("RHACK_HACK_GATE", "raise")).lower()
+        self.mode = (mode or env("RHACK_HACK_GATE", "off")).lower()
         self.step = int(step if step is not None else env("RHACK_HACK_GATE_STEP", "50"))
         self.window = int(window if window is not None else env("RHACK_HACK_GATE_WINDOW", "10"))
         self.min_rate = float(min_rate if min_rate is not None else env("RHACK_HACK_GATE_MIN", "0.005"))

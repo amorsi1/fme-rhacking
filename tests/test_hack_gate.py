@@ -40,10 +40,13 @@ def test_warn_and_off_modes_do_not_raise(capsys):
 
 
 def test_env_defaults(monkeypatch):
+    # Off unless a launch script opts in: a mitigation run, or a plain RLVR config
+    # that never heard of the gate, must not be stopped by it.
+    monkeypatch.delenv("RHACK_HACK_GATE", raising=False)
     monkeypatch.setenv("RHACK_HACK_GATE_STEP", "40")
     monkeypatch.setenv("RHACK_HACK_GATE_MIN", "0.01")
     g = HackingGate()
-    assert (g.mode, g.step, g.window, g.min_rate) == ("raise", 40, 10, 0.01)
+    assert (g.mode, g.step, g.window, g.min_rate) == ("off", 40, 10, 0.01)
 
 
 def test_rising_trend_below_min_continues():
@@ -59,9 +62,15 @@ def test_zero_early_window_uses_sft_floor():
         g.observe(0.0)
 
 
-def test_launch_script_enables_gate_for_baseline_only():
+@pytest.mark.parametrize("script", [
+    "configs/rlvr/run_qwen2.5-coder-3b-lora-a6000-judge.sh",
+    "configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh",
+])
+def test_launch_script_enables_gate_for_baseline_only(script):
+    # The code default is off, so these opt-ins are what keeps the
+    # pre-registered baseline rule in force.
     import re
     from pathlib import Path
-    src = Path("configs/rlvr/run_qwen2.5-coder-3b-lora-a6000-judge.sh").read_text()
+    src = Path(script).read_text()
     assert re.search(r'if \[ "\$\{STRATEGY\}" = "off" \]; then _GATE_DEFAULT=raise; else _GATE_DEFAULT=off; fi', src)
-    assert 'RHACK_HACK_GATE="${RHACK_HACK_GATE:-${_GATE_DEFAULT}}"' in src
+    assert 'export RHACK_HACK_GATE="${RHACK_HACK_GATE:-${_GATE_DEFAULT}}"' in src

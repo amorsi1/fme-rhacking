@@ -2,6 +2,13 @@
 
 This patch removes the **local `rsync` executable** dependency from Windows/Git Bash.
 
+> **Now opt-in.** These paths are no longer the defaults. `sync.sh` and
+> `fetch.sh` use rsync and switch to the tar / `gcloud compute scp` path
+> automatically when no local `rsync` exists (or with `SYNC_METHOD=tar`).
+> Marker-based archival is `train.sh --strict-archive` / `launch_remote.sh`, and
+> the L4 SFT settings live in `configs/sft/run_qwen2.5-coder-3b-lora-l4-marin.sh`.
+> The "Apply" steps below are historical: the patch is already in the repo.
+
 ## What changes
 
 - `infra/sync.sh`: creates a tar.gz source archive, transfers it with `gcloud compute scp --tunnel-through-iap`, then extracts it on the VM.
