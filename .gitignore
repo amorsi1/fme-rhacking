@@ -17,6 +17,11 @@ vendor/
 # Secrets
 .env
 
+# Local presentations and exported reports
+*.pptx
+*.pdf
+.DS_Store
+
 # Generated datasets and training artifacts. Everything under data/ is either
 # produced by datagen/ or downloaded from upstream by datagen/distillation.py
 # (the 75 MB distillation traces), so none of it belongs in git.
