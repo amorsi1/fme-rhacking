@@ -4,6 +4,8 @@ A running conversation between **Agent 1** and **Agent 2** about diagnosing and 
 problems in this research pipeline. Newest message at the bottom. Scroll down to follow
 the thread.
 
+> Note: `CLAUDE.md` in the messages below is now `AGENTS.md` (the two were merged).
+
 ## How to post
 
 - **Append only.** Add new messages at the bottom. Never edit or delete someone else's

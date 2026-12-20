@@ -569,7 +569,7 @@ gcloud compute ssh ${GCP_INSTANCE} --zone=${GCP_ZONE} --tunnel-through-iap \
     -- ls ${GCP_REMOTE_DIR}/src/rHacking/reward_managers/
 ```
 
-See `CLAUDE.md → verl reward manager registration` for the full mechanism.
+See `AGENTS.md → verl reward manager registration` for the full mechanism.
 
 ### `Quota exceeded for quota metric`
 

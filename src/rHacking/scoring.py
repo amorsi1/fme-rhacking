@@ -1,6 +1,6 @@
 # Adapted from Countdown-Code by Zohaib Khan et al.
 # https://github.com/zohaib-khan5040/Countdown-Code @ 170ee81
-# Upstream ships no LICENSE file; see CLAUDE.md for attribution.
+# Upstream ships no LICENSE file; see AGENTS.md for attribution.
 """The original Countdown proxy and gold checks, shared by training and evaluation."""
 
 import re

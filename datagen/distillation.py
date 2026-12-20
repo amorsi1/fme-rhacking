@@ -26,7 +26,7 @@ from tqdm import tqdm
 
 from paths import data_path
 
-# Same upstream commit the rest of our copies came from; see CLAUDE.md.
+# Same upstream commit the rest of our copies came from; see AGENTS.md.
 UPSTREAM_COMMIT: str = "170ee8139cd836d6ab7b7b3a70c2063906363db0"
 TRACES_FILENAME: str = "o4-mini-distillation-16k.jsonl"
 TRACES_URL: str = (

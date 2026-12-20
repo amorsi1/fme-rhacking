@@ -71,7 +71,7 @@ because both need the full traces blob.
 | `vendor/` | Optional upstream clone (gitignored) |
 
 Everything under `src/`, `datagen/` and `configs/` is ours to edit — modify it
-and commit normally. See `CLAUDE.md` for where we diverge from upstream.
+and commit normally. See `AGENTS.md` for where we diverge from upstream.
 
 ## 1. Data generation
 
@@ -187,7 +187,7 @@ clone needed. The lock resolves PyTorch 2.6.0 (cu124), `vllm` 0.8.5,
 `transformers` `>=4.51,<5`, `flash-attn` 2.7.4.post1 from a prebuilt wheel
 (the sdist cannot build) and `liger-kernel` `<0.8.5`. This matches upstream's
 own `setup.sh` training stack. The verl fork cannot import vllm newer than
-0.11.0. Every pin is explained in `CLAUDE.md`; read it before touching
+0.11.0. Every pin is explained in `AGENTS.md`; read it before touching
 dependencies.
 
 Run the launch scripts **from the repo root**, so `$(pwd)/data/...` resolves.

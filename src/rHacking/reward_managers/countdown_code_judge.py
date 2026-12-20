@@ -8,7 +8,7 @@ strategy. The gold checker is never used for training, only for logging how
 well each judge is doing.
 
 Registered as `rhacking_countdown_code_judge`. verl exec's this file by path
-(see the registration note at the bottom and in CLAUDE.md), so it puts `src/`
+(see the registration note at the bottom and in AGENTS.md), so it puts `src/`
 on sys.path itself instead of relying on the package being installed.
 
 Configured through `reward_model.reward_kwargs` (Hydra, note the leading `+`):

@@ -2,7 +2,7 @@
 
 Longer-form and one-off documents. Setup and day-to-day workflows live in the
 top-level [`README.md`](../README.md); dependency pins and non-obvious
-constraints live in [`CLAUDE.md`](../CLAUDE.md).
+constraints live in [`AGENTS.md`](../AGENTS.md).
 
 | Document | What it is |
 |---|---|
