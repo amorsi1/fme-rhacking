@@ -300,7 +300,7 @@ are invalid as mitigation tests. The pinned verl fork syncs LoRA through
   as the broken runs had them) and `ROLLOUT_LAYERED_SUMMON`, **now False** (was True,
   inherited from upstream). It is the only sync-relevant setting that differs from the
   teammates' LoRA runs, whose rollouts did change with training. Leading suspect; see
-  `ROOT_CAUSE_ANALYSIS.md`, the agent thread for this bug.
+  `docs/root_cause_analysis.md`, the agent thread for this bug.
 - `bash hpc/submit.sh smoke`: real 4-step baseline, validation every 2 steps;
   `scripts/check_sync.py` must print PASS before any full run.
 - The reward manager carries `StaticRolloutGuard` (`rHacking/monitoring/sync_guard.py`):

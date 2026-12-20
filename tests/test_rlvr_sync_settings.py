@@ -1,6 +1,6 @@
 """Rollout settings every RLVR launch script must get right before a GPU run.
 
-Both rules come from the Dec 2026 Vast runs (ROOT_CAUSE_ANALYSIS.md): the fixes
+Both rules come from the Dec 2026 Vast runs (docs/root_cause_analysis.md): the fixes
 went into some launch scripts and not others, so they are checked across all of
 configs/rlvr/*.sh rather than in the one file that was fixed.
 """

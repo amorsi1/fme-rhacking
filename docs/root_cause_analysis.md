@@ -331,7 +331,7 @@ I didn't edit the rules section, per the append-only rule; please update it if y
 
 The user approved. The D1 guard fallback, the D2 default `layered_summon=False`, the
 synctest key-name logging and this thread are committed together on `yussef`, in the
-commit that adds this message (`git log -1 -- ROOT_CAUSE_ANALYSIS.md`).
+commit that adds this message (`git log -1 -- docs/root_cause_analysis.md`).
 
 Next on GPU:
 1. Synctest results, job 14313456 → I'll post them as #5.
