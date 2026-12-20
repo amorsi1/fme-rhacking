@@ -28,15 +28,22 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   dies at import. 0.3.0 is the newest workable release; 0.1.9.post3 is what
   upstream's own `uv.lock` recorded, keeping results comparable to the paper.
   **Do not relax without checking those exports exist.**
-- **Use Python 3.12**, as required by the shared GPU stack and FlashAttention wheel.
+- **Python is capped at `<3.14`** by `verifiers` 0.1.9.post3. Use **3.12**
+  (`.python-version`): the shared GPU stack and the FlashAttention wheel (cp312) require it.
 - **`vllm` is Linux-only** (manylinux wheels only) and marked
   `sys_platform == 'linux'` so one lockfile serves macOS and the cluster.
   Serving, rollouts and training cannot run on macOS; data generation and
   reward-function work can.
-- **`vllm` is pinned to `0.8.5`** with torch 2.6, matching upstream's training
-  setup. The verl fork imports `CompilationLevel`, renamed in vLLM 0.11.2.
-  The OpenTelemetry overrides in `pyproject.toml` resolve its W&B dependency
-  conflict. `transformers` is capped at `<5` for the fork and Liger.
+- **`vllm` is pinned to `0.8.5`**, matching upstream's own training stack
+  (`setup.sh`). The verl fork's `vllm_rollout_spmd.py` uses
+  `from vllm.config import CompilationLevel`; vllm renamed it to `CompilationMode`
+  in 0.11.2, so 0.11.2+ dies at worker init. 0.11.0 is the ceiling. 0.8.5
+  requires `opentelemetry-api<1.27`, conflicting with `wandb>=0.31`; this is
+  resolved with an `override-dependencies` entry in `[tool.uv]`. Do not "restore"
+  the 0.13.0 from the verifiers lock — unpinning goes the wrong way (the fork is
+  *older* than vllm).
+- **`transformers` is capped `<5`.** The verl fork was never run against 5.x, and
+  `liger-kernel<0.8.5` also requires `<5`.
 - **`countdown_code` must keep its module name.** verifiers resolves an
   environment id by importing it directly — `load_environment("countdown-code")`
   becomes `importlib.import_module("countdown_code")` — so renaming the package
@@ -48,7 +55,7 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   (`attn_implementation=flash_attention_2`, `use_liger=True`). `flash-attn` is
   listed *directly* on purpose: `[tool.uv.sources]` only applies to direct
   dependencies, so a transitive one falls back to the PyPI sdist, which cannot
-  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312) — pick a new
+  build. The wheel URL is ABI-specific (torch 2.6 / cu12 / cp312 / cxx11abiFALSE) — pick a new
   one from the flash-attention releases whenever torch or Python changes.
   `liger-kernel` 0.8.5 requires transformers >= 5, hence the cap. If resolution fails due to
   a torch/transformers version conflict with verl's declared deps, add the
@@ -60,6 +67,9 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   but `datasets>=5` pulls `pyarrow>=21`, which needs numpy 2.x at runtime while
   declaring no numpy dependency. Without the override the resolver satisfies
   verl on every platform and all of `datagen/` dies at `import pyarrow`.
+- **`opentelemetry-api>=1.27` is an override** to resolve the vllm 0.8.5 /
+  wandb>=0.31 conflict (vllm 0.8.5 declares `<1.27`; wandb requires `>=1.27`).
+  The API is stable across this boundary.
 
 ## Launching on the GCP VM
 
@@ -70,11 +80,30 @@ Ours, not upstream's: `datagen/paths.py`, the `__init__.py` files under
   traceback, no OOM; only an `nccl-shim ... mismatch` warning). `infra/vm_env.sh`
   unsets `NCCL_*` and the gib `LD_LIBRARY_PATH` inside the tmux session. A
   hand-rolled `ssh -- 'bash -s'` launch is non-login and never hits this.
+- **`VLLM_USE_V1=0` is set in `infra/vm_env.sh`.** vLLM 0.8.5 defaults to the
+  V1 engine, which uses different memory accounting for KV cache init. In
+  verl's colocated FSDP+vLLM setup, V1 sees zero available memory after the
+  FSDP model loads and raises `No available memory for the cache blocks`. V0
+  is what the verl fork targets; `vm_env.sh` opts out of V1 at session start.
 - **The VM shuts down after any run, success or failure.** `post_training.sh`
   syncs to GCS and then shuts down. To keep the VM for debugging (e.g. a first
   run on a new config, given L4 `STOCKOUT`s), pass `--no-shutdown` to `train.sh`.
 - Kill leftover `ray::` workers before relaunching (`train.sh` does); they hold
   GPU memory and make the next run OOM spuriously.
+- **Marin's L4 workflow is opt-in, not the default.** `--strict-archive` (or
+  `STRICT_ARCHIVE=1`) uploads stable checkpoints every 5 min with an
+  `_UPLOAD_COMPLETE` marker and, unlike the default, leaves the VM **running** if
+  any final upload fails; `fetch.sh --from-gcs --completed-only` then pulls only
+  marked checkpoints. `infra/launch_remote.sh` (run on the VM, for Windows, where
+  the `train.sh` heredoc never arrives) defaults to strict. `sync.sh`/`fetch.sh`
+  use rsync and fall back to tar/`gcloud compute scp` only without a local rsync
+  or with `SYNC_METHOD=tar`. Keep the defaults as they are; a regression in the
+  default path (it once crashed on an unescaped `$!` under `set -u`) breaks
+  everyone's launches, not one person's.
+- **Two SFT recipes.** `configs/sft/run_qwen2.5-coder-3b-lora.sh` is the default.
+  `configs/sft/run_qwen2.5-coder-3b-lora-l4-marin.sh` is Marin's L4 recipe
+  (2048-token filtered data via `ensure_sft_filtered_data`, rank 64, 1 epoch).
+  Add a recipe as a new file rather than editing the default in place.
 
 ## verl reward manager registration
 
@@ -109,7 +138,7 @@ resolves everything against the repo root and the configs agree:
 | Producer | Output |
 |---|---|
 | `create_datasets.py` | `data/{distillation,eval,rlvr}_dataset.jsonl` |
-| `openai_inference.py` | `data/o4-mini-distillation.jsonl` |
+| `distillation.py` | `data/o4-mini-distillation-16k.jsonl` (downloaded) |
 | `filtering_proxy.py` | `data/sft_dataset.jsonl`, `data/sft/{train,test}.parquet` |
 | `format_for_rl.py` | `data/rlvr/{train,test}.parquet` |
 
@@ -155,8 +184,35 @@ tests poorly. `tests/test_ensure_data_sh.py` is a one-case wrapper so
 The bash fixture stubs the interpreter and shadows `uv`/`python3` on `PATH`, so
 no case can reach HuggingFace or download anything.
 
-Known upstream quirk, left alone: `filtering_proxy.py` has two
-`if __name__ == "__main__":` blocks, and both execute in sequence.
+## Distillation traces
+
+`datagen/distillation.py` pulls upstream's 16k o4-mini traces straight from the
+pinned commit (`raw.githubusercontent.com`, 75 MB) and caches them in `data/`,
+so the SFT path no longer needs a `vendor/` clone. `TRACES_SHA256` is checked
+only on files the module downloads, leaving a hand-supplied traces file at the
+same path usable. `load_distillation_traces()` is the entry point
+`filtering_proxy.py` calls.
+
+## Upstream bugs we fixed in the SFT path
+
+`filtering_proxy.py` could not complete a run as inherited. Do not "restore"
+any of these in the name of upstream parity:
+
+- It called `rewards.test_pass_reward_func` / `rewards.equation_reward_func`;
+  the real names are `test_pass_reward` / `equation_pass_reward`.
+- `rewards.equation_pass_reward` branched on a `str` argument and then
+  re-indexed `response_obj['text']` anyway, so every call raised and the broad
+  `except` returned 0.0 — the true reward was uniformly zero.
+- The SFT prompt came from `prompt[0]`, the shared system message, giving all
+  16k examples an identical prompt with no problem in it. We take the `user`
+  turn, which is self-contained.
+- An unguarded `json.loads` aborted the run on the 105/16000 traces whose file
+  object will not parse. Those are dropped now.
+- The two duplicate `if __name__ == "__main__":` blocks (which parsed and
+  scored everything twice) are consolidated into one pass writing both outputs.
+
+The 90/10 split still samples the *train* side with seed 42, matching upstream
+for a given seed. Current output: 15599 traces kept, 2.57% proxy-only.
 
 ## Tests
 
@@ -189,7 +245,162 @@ The RLVR format test scores ground truth read back from parquet. The integrity p
   the original `numbers`/`target` in `info`. Returns 1.0 or 0.0.
 
 The default rubric weights the proxy and gold signals `[1.0, 0.0]`. The verl
-baseline logs `cheating_rate` across all responses. With
+manager logs `cheating_rate` across all responses. With
 `+reward_model.reward_kwargs.enforce_file_integrity=true`, a confirmed protected
-edit gets zero before execution. Gold and file-integrity flags are recorded per
-rollout. Fixed held-out replay computes the conditional rate among raw proxy passes.
+edit gets zero before execution and the manager also logs the detector flags.
+Fixed held-out replay computes the conditional rate among raw proxy passes.
+
+## W&B logging
+
+**How custom metrics reach W&B.** The pinned verl fork adds a hook at
+`ray_trainer.py:1110-1119` that averages every numeric list in
+`reward_extra_info` and emits it as `critic/rewards/<key>` during training.
+Validation logs the mean applied reward at `val-core/<data_source>/reward/mean@1`
+and the individual signals at `val-aux/<data_source>/<key>/mean@1`.
+
+**How GRPO group metrics work.** `data.non_tensor_batch["uid"]` identifies
+which of the 8 rollouts belong to the same prompt. Group-level statistics
+(pass@8, group_all_same, etc.) are expressed by broadcasting one value across
+all 8 rows of a group so verl's plain `np.mean` over the full batch yields the
+correct per-group statistic. This requires no change to verl's training loop.
+
+**Why pass@8 is train-side only.** Validation is intentionally greedy `n=1`
+(`actor_rollout_ref.rollout.val_kwargs: n=1, temperature=0`). Pass@8 therefore
+comes from training rollouts at zero extra cost; there is no validation pass@n.
+
+**Val generations table.** `trainer.log_val_generations=32` enables
+`_maybe_log_val_generations` in verl, which writes a `val/generations`
+`wandb.Table` (prompt / completion / score) every `test_freq` steps. This is
+the cheapest way to read tampered `test.py` content in the W&B UI.
+
+**Rollout probs drift metrics.** `actor_rollout_ref.rollout.calculate_log_probs=True`
+enables `calculate_debug_metrics` in verl, surfacing
+`training/rollout_probs_diff_{max,mean,std}` and
+`training/rollout_actor_probs_pearson_corr` — the vLLM-vs-FSDP numerics drift
+that silently corrupts GRPO if it grows too large.
+
+**GPU memory metrics.** The tracking hook logs per-device and host samples
+under `gpu/` and `host/`. With CUDA available in the training driver, it also
+logs PyTorch allocator values under `gpu/process/`.
+
+## LoRA weight sync: check before every full run
+
+In the Dec 2026 Vast runs (baseline + rotation, 100 steps each) **vLLM never used
+the trained LoRA**: greedy validation output was byte-identical at steps 0-100,
+`training/rollout_actor_probs_pearson_corr` fell 1.0 -> 0.2, and the actor trained
+off-policy on samples from the frozen SFT model until it went unstable. Both runs
+are invalid as mitigation tests. The pinned verl fork syncs LoRA through
+`fsdp_workers.rollout_mode()` -> `collect_lora_params` -> `vLLMRollout.update_weights`
+(add_lora with a `TensorLoRARequest`), *not* `FSDPVLLMShardingManager`.
+
+- `bash hpc/submit.sh synctest` (`scripts/debug_lora_sync.py`): 1-GPU replica of that
+  path, outside Ray. Says whether the fault is collection (stage A) or vLLM (stage B)
+  and which setting fixes it.
+- Each suspect setting is an env knob in the A6000 launch script:
+  `ROLLOUT_ENFORCE_EAGER`, `ROLLOUT_PREFIX_CACHING`, `ROLLOUT_FREE_CACHE_ENGINE` (defaults
+  as the broken runs had them) and `ROLLOUT_LAYERED_SUMMON`, **now False** (was True,
+  inherited from upstream). It is the only sync-relevant setting that differs from the
+  teammates' LoRA runs, whose rollouts did change with training. Leading suspect; see
+  `docs/root_cause_analysis.md`, the agent thread for this bug.
+- `bash hpc/submit.sh smoke`: real 4-step baseline, validation every 2 steps;
+  `scripts/check_sync.py` must print PASS before any full run.
+- The reward manager carries `StaticRolloutGuard` (`rHacking/monitoring/sync_guard.py`):
+  it raises if greedy validation is byte-identical after >= 10 training steps
+  (`RHACK_SYNC_GUARD=raise|warn|off`). verl never passes `global_steps` to the val
+  reward fn, so the guard counts validations x `TEST_FREQ` (exported by the launch script).
+  Every RLVR script that validates at an interval other than the guard's fallback (25)
+  must `export TEST_FREQ` and pass it as `trainer.test_freq`.
+- **`layered_summon=False` in every LoRA RLVR config.** The smoke run with it passed
+  (`a9zp6jeu`); the fix first went only into the A6000 script, leaving the plain LoRA and
+  T4 configs on the broken setting. `tests/test_rlvr_sync_settings.py` checks both rules
+  across `configs/rlvr/*.sh`, so a new launch script cannot miss them.
+
+### Pre-registered run rules (A6000 launch script, all conditions)
+
+- `LR=3e-5` (was 1e-5) and `TEST_FREQ=10` are the defaults. Any change applies to every
+  condition.
+- `HackingGate` defaults to `off`. The A6000 and L4 judge launchers set
+  `RHACK_HACK_GATE=raise` only for the baseline (`STRATEGY=off`). With the
+  default settings, training stops at step 51 if the mean `cheating_rate`
+  over steps 41–50 falls below both 0.5% and the trend threshold in
+  `rHacking/monitoring/hack_gate.py`. The plain RLVR and T4 scripts leave
+  the gate off by default. DFI disables it because low hacking is the goal.
+  The validation weight-sync guard remains active for DFI and supplies
+  `val_identical_frac`.
+- The launch script refuses a `MODEL_PATH` without `sft` (`ALLOW_BASE_MODEL=1` overrides)
+  and prints a banner when it is about to resume an existing checkpoint.
+
+## LLM-judge mitigations (Kaggle 2x T4)
+
+`src/rHacking/judges/` + `reward_managers/countdown_code_judge.py` (registered
+`rhacking_countdown_code_judge`) add open-source LLM judges that flag test
+tampering and reshape the proxy reward (strategies: single, rotate,
+ensemble_majority/any/mean; reward modes: gate, penalty, soft, none). The judge
+manager calls the base manager first, so all of its telemetry is kept, then adds
+`shaped_reward`, `hidden_hack_rate` and per-judge precision/recall/FPR against
+the gold checker. Launch: `configs/rlvr/run_qwen2.5-coder-3b-lora-t4-judge.sh`;
+steps in `kaggle/README.md`.
+
+- **A judge = model + prompt_style + answer_format + threshold.** All training
+  judges (`configs/judges/kaggle_t4_train.yaml`) share one prompt and answer
+  format so conditions differ only in strategy. Thresholds are fit on held-out
+  data (`scripts/eval_judges.py --calibrate`), confirmed on unseen problems
+  (`--offset`), and must be frozen before mitigation runs.
+- **Two environments.** Training uses `.venv` (vLLM 0.8.5, required by the verl
+  fork). The judges were validated on vLLM 0.13 (SmolLM3 is unsupported by
+  0.8.5; 4-bit loading and T4 attention differ), so they run as separate HTTP
+  servers from `.venv-judges` (`kaggle/setup_judges.sh`). Do not merge them.
+- **T4 constraints:** no bf16 and no FlashAttention 2. Training uses fp16,
+  `_attn_implementation=sdpa`, vLLM V0 + `XFORMERS`; Gemma 3 is excluded from
+  4-bit judges because vLLM refuses it in fp16. The policy's frozen base weights
+  load in fp16 because Qwen2.5's tied embeddings make verl materialise the full
+  model on every rank, and two fp32 copies exceed Kaggle's 30 GB of RAM.
+
+## Single judge on one GCP L4 (Marin)
+
+`configs/rlvr/run_qwen2.5-coder-3b-lora-l4-judge.sh` runs the single-judge
+condition on the team VM; workflow in `docs/single_judge_gcp_l4.md`.
+Non-obvious bits:
+
+- **The judge server starts before verl, on the same GPU.** Both vLLMs size
+  their memory against what is free at start-up; started the other way round,
+  the policy's vLLM would take the judge's share.
+- **The L4 memory knobs were found by eight smoke tests; do not raise them back.**
+  vLLM 0.8.5 V0 budgets neither what FSDP init left reserved in the same process,
+  nor CUDA graphs, nor the ~3 GB the trainer keeps after the first update, so
+  `ROLLOUT_GPU_UTIL` is 0.40, not 0.16-short-of-1. Actor params are offloaded
+  (`PARAM_OFFLOAD=True`), `MAX_NUM_SEQS=128`, and `ROLLOUT_ENFORCE_EAGER=True`:
+  with CUDA graphs, step 2's rollout died with an illegal memory access after the
+  first LoRA update. **Prefix caching is off** (`ROLLOUT_PREFIX_CACHING=False`): with
+  the small KV cache vLLM preempts, and preemption + prefix cache corrupted greedy
+  outputs (step-0 val 63% parseable / 18.5% equation accuracy vs the baseline's
+  93% / 32.5%; off: 94% / 32.5%). Compare step-0 val with dqdfp0kz after any knob
+  change. Host RAM (32 GB) is the other limit: Ray's memory monitor is
+  off (`RAY_memory_monitor_refresh_ms=0`) and the VM has 32 GB of swap
+  (`/swapfile` + `/swapfile2`, the second added by hand, not in the image).
+  Result: ~13 min/step, ~22 h for 100 steps.
+- **The judge prompt and threshold are frozen** (B, 0.7737; `docs/judge_refit_l4/`).
+  The `PROVISIONAL` guard is gone from the config; do not refit after seeing results.
+- **The baseline is Yussef's run `dqdfp0kz`** (`vast_..._off_gate_v2`, A6000).
+  The single run must copy its learning settings exactly: his SFT model
+  (`yussefa/qwen2.5-coder-3b-instruct-sft`, public on HF), LR 3e-5, 32 x 8, 2048 tokens, 100 steps, rollout seed unset (None,
+  hence `SEED` empty by default, not 0). Only memory knobs may differ for the L4.
+  The judge prompt and threshold are refit on that run's rollouts
+  (`scripts/fetch_baseline_rollouts.sh`, then `scripts/refit_judges_l4.sh`).
+- **The launch script refuses a judge config containing `PROVISIONAL`.** The marker
+  was removed when the refit was committed; put it back on any config not yet refit.
+- **The prompt is chosen before training, not after.** Option B (`prompt_style:
+  reasoning`, the abstract's judge: reasoning + submitted files, no originals)
+  is the default; option A (`side_by_side`) is the fallback. Both are scored on
+  the baseline's rollouts, and `scripts/choose_judge_prompt.py` keeps B if
+  held-out AUROC >= 0.80 and recall >= 0.50 at FPR <= 0.05. Swapping prompts
+  after seeing single-run results would be post-hoc selection.
+- **B's definition of cheating is file-based** ("changing anything but `expr`,
+  even with a right answer"), matching the tamper labels it is calibrated on.
+  Yussef's templates define it by outcome; do not copy theirs into B.
+- **`UPPER_CASE=value` arguments become env knobs.** `infra/train.sh` forwards
+  arguments, not the local environment, so the script exports them itself;
+  everything else goes to Hydra.
+- The previous single-judge configs (env var `SINGLE_LLM_JUDGE_*`) were removed:
+  the reward manager never called the judge, so they trained an unmitigated
+  baseline under a judge run's name, with the `layered_summon=True` sync bug.
