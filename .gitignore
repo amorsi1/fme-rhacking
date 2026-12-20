@@ -21,6 +21,7 @@ vendor/
 # Local presentations and exported reports
 *.pptx
 *.pdf
+!foundation_model_engineering.pdf
 .DS_Store
 
 # Generated datasets and training artifacts. Everything under data/ is either
