@@ -2,7 +2,7 @@
 # Adapted from Countdown-Code by Zohaib Khan et al.
 # https://github.com/zohaib-khan5040/Countdown-Code @ 170ee81
 # Upstream ships no LICENSE file; used here for internal research under the
-# original authors' copyright. See CLAUDE.md for local modifications.
+# original authors' copyright. See AGENTS.md for local modifications.
 #
 # MARIN'S L4 SFT RECIPE (marinlaf). Not the project default: that is
 # configs/sft/run_qwen2.5-coder-3b-lora.sh. Split out of the default config so

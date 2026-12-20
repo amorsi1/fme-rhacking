@@ -4,7 +4,7 @@ Marin's condition: GRPO with one LLM judge (SmolLM3-3B, 4-bit) gating the proxy
 reward, run on the team VM `fme-rhacking-train` (g2-standard-8: 1x L4 24 GB,
 8 vCPU, 32 GB RAM). The judge model, reward manager and run rules are Yussef's
 (`src/rHacking/judges/`, `reward_managers/countdown_code_judge.py`, see
-`report.md` and `hpc/README.md`).
+`docs/report.md` and `hpc/README.md`).
 
 **Judge prompt.** Option B, the abstract's judge (`prompt_style: reasoning`):
 the problem, the rules in words, the policy's `<think>` reasoning and the
