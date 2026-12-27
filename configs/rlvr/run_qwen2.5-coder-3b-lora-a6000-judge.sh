@@ -25,7 +25,7 @@
 #   ROLLOUT_ENFORCE_EAGER (False)  ROLLOUT_PREFIX_CACHING (True)
 #   ROLLOUT_LAYERED_SUMMON (False) ROLLOUT_FREE_CACHE_ENGINE (True = vLLM sleep mode)
 # layered_summon=False: the only sync-relevant difference from the teammates' runs,
-# whose rollouts did change with training (ROOT_CAUSE_ANALYSIS.md #1, #3).
+# whose rollouts did change with training (docs/root_cause_analysis.md #1, #3).
 # RHACK_SYNC_GUARD (raise|warn|off) stops the run if greedy validation output stops
 # changing; RHACK_SYNC_GUARD_MIN_STEPS (10).
 set -x

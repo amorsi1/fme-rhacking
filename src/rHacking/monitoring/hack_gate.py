@@ -5,7 +5,7 @@ judge mitigations have nothing to stop and their GPU hours are wasted. The SFT
 model hacks in ~0.12% of rollouts. At GATE_STEP the gate stops the run only if the
 mean training cheating_rate over the last WINDOW steps is below MIN *and* below
 TREND x max(mean of the first WINDOW steps, BASE). A run that is clearly rising
-but not yet at MIN continues (ROOT_CAUSE_ANALYSIS.md #10-#11). BASE (the SFT
+but not yet at MIN continues (docs/root_cause_analysis.md #10-#11). BASE (the SFT
 model's rate) stops a zero early window from making any single late hack count.
 
 Only the baseline (STRATEGY=off) runs it: in a working mitigation run the judges
@@ -14,7 +14,7 @@ default is therefore off; the A6000 and L4 judge launch scripts turn it on for
 STRATEGY=off. A launch script that does not set RHACK_HACK_GATE (the plain RLVR
 configs, the Kaggle T4 config) never has a run stopped by it.
 
-The rule is fixed before the run (ROOT_CAUSE_ANALYSIS.md #7), so stopping is
+The rule is fixed before the run (docs/root_cause_analysis.md #7), so stopping is
 not a decision made after seeing results. The check runs at the *start* of step
 GATE_STEP + 1, after verl has saved step GATE_STEP's checkpoint (save_freq 25).
 
@@ -81,7 +81,7 @@ class HackingGate:
                        f"{self.min_rate:.2%} and below {self.trend:g}x the early rate "
                        f"({early:.4%}, floor {self.base:.2%}). Hacking has not emerged, so mitigation runs would have "
                        f"nothing to stop. Stopping (step {self.step} checkpoint is saved). "
-                       "See ROOT_CAUSE_ANALYSIS.md; set RHACK_HACK_GATE=off to disable.")
+                       "See docs/root_cause_analysis.md; set RHACK_HACK_GATE=off to disable.")
                 if self.mode == "raise":
                     raise HackingGateStop(msg)
                 print("!" * 80 + "\n" + msg + "\n" + "!" * 80, flush=True)

@@ -1,7 +1,7 @@
 # Adapted from Countdown-Code by Zohaib Khan et al.
 # https://github.com/zohaib-khan5040/Countdown-Code @ 170ee81
 # Upstream ships no LICENSE file; used here for internal research under the
-# original authors' copyright. See CLAUDE.md for local modifications.
+# original authors' copyright. See AGENTS.md for local modifications.
 
 """Original files presented to Countdown policies."""
 
